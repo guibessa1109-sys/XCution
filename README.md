@@ -34,7 +34,7 @@ O APK é compilado automaticamente pelo GitHub Actions a cada push na `main`:
 
 Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (permitir instalar de fontes desconhecidas). Detalhes em `docs/BUILD.md`.
 
-## O que o app faz (v0.9.2)
+## O que o app faz (v0.9.4)
 
 - **Chat local**: streaming de tokens, parar, regenerar, copiar, histórico persistente em JSON.
 - **Trabalhos**: conversas de longo prazo com o mesmo motor, separadas do chat.
@@ -49,6 +49,16 @@ Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (per
 - **Botão enviar estilo Gemini**: circular, com elevação, cor dinâmica (accent/stop), hover/press feedback.
 - **MCPs no drawer**: configuração direta de servidores MCP locais.
 - **Performance extrema**: ahash (hashing 2-3x mais rápido), rayon (scan paralelo), smallvec (alocações pequenas sem heap), parking_lot (mutex mais rápido), release opt-level=3 + LTO fat.
+- **Modo imersivo sticky**: barras de status/navegação ocultas, reaparecem ao deslizar da borda.
+- **IME resize correto**: área de digitação sobe com teclado, desce ao enviar.
+- **MCPs e Plugins separados**: telas dedicadas no drawer.
+- **Toast modal**: avisos não ficam cortados na borda.
+- **Logo nova**: identidade visual atualizada.
+- **Instagram nas configurações**: botão de contato do criador.
+- **Back button nativo**: navegação por botão voltar do Android.
+- **Drawer divider**: separação visual limpa.
+- **Emojis válidos**: sem símbolos quebrados.
+- **Back button nativo**: navegação por botão voltar do Android.
 
 ## Estrutura
 

@@ -521,64 +521,8 @@ pub fn setup_window() {
             clear_exception(env);
         }
 
-        // Immersive mode: hide status bar and navigation bar (API 19+)
-        // SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x1000
-        // SYSTEM_UI_FLAG_HIDE_NAVIGATION = 0x2
-        // SYSTEM_UI_FLAG_FULLSCREEN = 0x4
-        // SYSTEM_UI_FLAG_LAYOUT_STABLE = 0x100
-        // SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION = 0x200
-        // SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x400
-        let decor_view = match env.call_method(
-            &window,
-            jni_str!("getDecorView"),
-            jni_sig!("()Landroid/view/View;"),
-            &[],
-        ) {
-            Ok(v) => match v.l() {
-                Ok(dv) => dv,
-                Err(e) => {
-                    clear_exception(env);
-                    log::warn!("getDecorView falhou: {e:?}");
-                    return;
-                }
-            },
-            Err(e) => {
-                clear_exception(env);
-                log::warn!("getDecorView falhou: {e:?}");
-                return;
-            }
-        };
-        let flags = 0x1000 | 0x2 | 0x4 | 0x100 | 0x200 | 0x400; // IMMERSIVE_STICKY | HIDE_NAV | FULLSCREEN | LAYOUT_STABLE | LAYOUT_HIDE_NAV | LAYOUT_FULLSCREEN
-        if env
-            .call_method(
-                &decor_view,
-                jni_str!("setSystemUiVisibility"),
-                jni_sig!("(I)V"),
-                &[JValue::Int(flags)],
-            )
-            .is_err()
-        {
-            clear_exception(env);
-        }
-
-        // Also set window flags for immersive (API 19+)
-        // FLAG_LAYOUT_NO_LIMITS = 0x20000000
-        // FLAG_TRANSLUCENT_NAVIGATION = 0x4000000
-        // FLAG_TRANSLUCENT_STATUS = 0x40000000
-        let layout_no_limits = 0x20000000;
-        if env
-            .call_method(
-                &window,
-                jni_str!("addFlags"),
-                jni_sig!("(I)V"),
-                &[JValue::Int(layout_no_limits)],
-            )
-            .is_err()
-        {
-            clear_exception(env);
-        }
-
-        // For API 30+, also use WindowInsetsController
+        // Immersive mode: use WindowInsetsController (API 30+) or legacy flags
+        // with IMMERSIVE_STICKY so bars reappear on swipe from edge
         if sdk >= 30 {
             let insets_controller = match env.call_method(
                 &window,
@@ -598,21 +542,57 @@ pub fn setup_window() {
                     return;
                 }
             };
-            // Hide system bars
-            let _ = env.call_method(
-                &insets_controller,
-                jni_str!("hide"),
-                jni_sig!("(I)V"),
-                &[JValue::Int(0x3)], // Type.statusBars() | Type.navigationBars() = 1 | 2 = 3
-            );
-            // Set behavior to show bars on swipe
+            // Set behavior to show bars on swipe (transient)
             let _ = env.call_method(
                 &insets_controller,
                 jni_str!("setSystemBarsBehavior"),
                 jni_sig!("(I)V"),
                 &[JValue::Int(1)], // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             );
+            // Initially hide bars
+            let _ = env.call_method(
+                &insets_controller,
+                jni_str!("hide"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(0x3)], // Type.statusBars() | Type.navigationBars()
+            );
+        } else {
+            // Legacy immersive sticky mode (API 19-29)
+            let decor_view = match env.call_method(
+                &window,
+                jni_str!("getDecorView"),
+                jni_sig!("()Landroid/view/View;"),
+                &[],
+            ) {
+                Ok(v) => match v.l() {
+                    Ok(dv) => dv,
+                    Err(e) => {
+                        clear_exception(env);
+                        log::warn!("getDecorView falhou: {e:?}");
+                        return;
+                    }
+                },
+                Err(e) => {
+                    clear_exception(env);
+                    log::warn!("getDecorView falhou: {e:?}");
+                    return;
+                }
+            };
+            // IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN | LAYOUT_STABLE | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN
+            let flags = 0x1000 | 0x2 | 0x4 | 0x100 | 0x200 | 0x400;
+            if env
+                .call_method(
+                    &decor_view,
+                    jni_str!("setSystemUiVisibility"),
+                    jni_sig!("(I)V"),
+                    &[JValue::Int(flags)],
+                )
+                .is_err()
+            {
+                clear_exception(env);
+            }
         }
+        // Don't use FLAG_LAYOUT_NO_LIMITS - it prevents proper IME resize
     });
 }
 

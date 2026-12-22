@@ -887,6 +887,46 @@ impl XCutionApp {
         }
     }
 
+    fn render_notice_modal(&mut self, ctx: &egui::Context) {
+        if self.notice.is_none() {
+            return;
+        }
+        egui::Modal::new(egui::Id::new("notice_modal"))
+            .frame(egui::Frame::NONE.fill(theme::SURFACE_2).stroke(egui::Stroke::new(1.0, theme::accent_soft())).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 8)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(self.notice.as_ref().unwrap()).size(12.5).color(theme::TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icons::icon_button(ui, Icon::Close, 24.0, false).clicked() {
+                            self.notice = None;
+                            self.notice_at = None;
+                        }
+                    });
+                });
+            });
+    }
+
+    fn handle_back_button(&mut self) {
+        match self.screen {
+            Screen::Settings | Screen::Models | Screen::Downloaded | Screen::Library
+            | Screen::Plugins | Screen::Mcps | Screen::Customize | Screen::Skills => {
+                self.screen = Screen::Main;
+            }
+            Screen::Main => {
+                if self.drawer_open {
+                    self.drawer_open = false;
+                } else if self.plus_menu_open {
+                    self.plus_menu_open = false;
+                } else if self.picker.is_some() {
+                    self.picker = None;
+                } else if self.show_skill_master_dialog {
+                    self.show_skill_master_dialog = false;
+                }
+            }
+        }
+    }
+
     fn render_skill_master_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_skill_master_dialog {
             return;
@@ -958,7 +998,7 @@ Ela está sempre ativa, não pode ser desativada, substituída ou instalada por 
                             .inner_margin(Margin::symmetric(10, 6))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("⚠ Sem acesso ao armazenamento.").size(12.0).color(theme::TEXT));
+                                    ui.label(RichText::new("[!] Sem acesso ao armazenamento.").size(12.0).color(theme::TEXT));
                                     if ui.button("Permitir").clicked() {
                                         storage::request_storage_access();
                                     }
@@ -1112,32 +1152,13 @@ impl eframe::App for XCutionApp {
                     Screen::Mcps => self.mcps_content(ui),
                 }
 
-                if let Some(msg) = self.notice.clone() {
-                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                        Frame::NONE
-                            .fill(theme::SURFACE_2)
-                            .stroke(Stroke::new(1.0, theme::accent_soft()))
-                            .corner_radius(CornerRadius::same(12))
-                            .inner_margin(Margin::symmetric(14, 8))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(RichText::new(msg).size(12.5).color(theme::TEXT));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if icons::icon_button(ui, Icon::Close, 24.0, false).clicked()
-                                        {
-                                            self.notice = None;
-                                        }
-                                    });
-                                });
-                            });
-                    });
-                }
+                // The notice is now rendered as a modal overlay (see below)
             });
 
         // Modais (fora do CentralPanel para sobrepor tudo)
         self.render_skill_master_dialog(&ctx);
         self.render_picker_modal(&ctx);
+        self.render_notice_modal(&ctx);
 
         // Mantém a UI viva enquanto há trabalho em segundo plano.
         if self.generating
@@ -1219,7 +1240,7 @@ impl XCutionApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Anexos:").size(11.0).color(theme::MUTED));
                         for a in &self.pending_attachments {
-                            if ui.small_button(format!("✕ {} {}", a.kind_label(), a.name)).clicked() {
+                            if ui.small_button(format!("× {} {}", a.kind_label(), a.name)).clicked() {
                                 to_remove = Some(a.path.clone());
                             }
                         }
@@ -1440,6 +1461,7 @@ impl XCutionApp {
             .frame(
                 Frame::NONE
                     .fill(theme::BG)
+                    .stroke(Stroke::new(1.0, theme::SURFACE_3))  // Right divider
                     .inner_margin(Margin::symmetric(14, 10)),
             )
             .show(ui, |ui| {
@@ -1471,16 +1493,12 @@ impl XCutionApp {
                             self.screen = Screen::Plugins;
                             self.drawer_open = false;
                         }
-                        if drawer_item(ui, Icon::Palette, "Personalizar", false).clicked() {
-                            self.screen = Screen::Customize;
-                            self.drawer_open = false;
-                        }
                         if drawer_item(ui, Icon::Plugin, "MCPs", false).clicked() {
                             self.screen = Screen::Mcps;
                             self.drawer_open = false;
                         }
-                        if drawer_item(ui, Icon::Plugin, "MCPs", false).clicked() {
-                            self.screen = Screen::Plugins;
+                        if drawer_item(ui, Icon::Palette, "Personalizar", false).clicked() {
+                            self.screen = Screen::Customize;
                             self.drawer_open = false;
                         }
 
@@ -1678,7 +1696,7 @@ impl XCutionApp {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "⚠ Este build não tem o motor llama.cpp (use o APK do CI).",
+                                "[!] Este build não tem o motor llama.cpp (use o APK do CI).",
                             )
                             .size(12.0)
                             .color(theme::WARN),
@@ -1780,7 +1798,7 @@ impl XCutionApp {
                                                 .inner_margin(Margin::symmetric(8, 4))
                                                 .show(ui, |ui| {
                                                     ui.horizontal(|ui| {
-                                                        let icon = if a.is_image() { "🖼" } else { "📄" };
+                                                        let icon = if a.is_image() { "[IMG]" } else { "[DOC]" };
                                                         ui.label(RichText::new(format!("{} {}", icon, a.name)).size(11.0).color(Color32::WHITE));
                                                         if a.is_image() {
                                                             if let Some(tex) = self.thumbs.request(ui.ctx(), &a.path) {
@@ -2955,7 +2973,7 @@ impl XCutionApp {
                         ui.add(egui::TextEdit::singleline(&mut self.mcp_new_tools).hint_text("tool1,tool2,tool3").desired_width(f32::INFINITY));
                     });
                     ui.add_space(8.0);
-                    if ui.button("➕ Adicionar servidor MCP").clicked() {
+                    if ui.button("+ Adicionar servidor MCP").clicked() {
                         if !self.mcp_new_name.trim().is_empty() && !self.mcp_new_url.trim().is_empty() {
                             let tools: Vec<String> = self.mcp_new_tools.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                             self.settings.mcp_external_servers.push(crate::settings::McpExternalServer {
@@ -3142,7 +3160,7 @@ impl XCutionApp {
                 if !self.book.errors.is_empty() {
                     for e in &self.book.errors {
                         ui.label(
-                            RichText::new(format!("⚠ {e}"))
+                            RichText::new(format!("[!] {e}"))
                                 .size(11.5)
                                 .color(theme::WARN),
                         );
@@ -3278,7 +3296,7 @@ impl XCutionApp {
                                 .inner_margin(Margin::symmetric(10, 6))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new("⚙").size(14.0).color(theme::accent()));
+                                        ui.label(RichText::new("[TOOLS]").size(14.0).color(theme::accent()));
                                         ui.label(
                                             RichText::new(tools_desc)
                                                 .size(10.5)
@@ -3291,7 +3309,7 @@ impl XCutionApp {
                             ui.add_space(12.0);
                             ui.horizontal(|ui| {
                                 if !is_master {
-                                    if ui.button("✏ Editar").clicked() {
+                                    if ui.button("[EDIT] Editar").clicked() {
                                         self.skill_id = skill.meta.id.clone();
                                         self.skill_name = skill.meta.name.clone();
                                         self.skill_priority = skill.meta.priority.to_string();
@@ -3302,7 +3320,7 @@ impl XCutionApp {
                                         };
                                         self.skill_text = skill.instructions.clone();
                                     }
-                                    if ui.button("🗑 Excluir").clicked() {
+                                    if ui.button("[DEL] Excluir").clicked() {
                                         match self.book.uninstall(&skill.meta.id) {
                                             Ok(()) => {
                                                 self.settings
@@ -3553,7 +3571,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.3", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.4", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,
@@ -3573,6 +3591,13 @@ impl XCutionApp {
                         },
                         false,
                     );
+                });
+                ui.add_space(8.0);
+                card(ui, |ui| {
+                    if settings_row(ui, Icon::Info, "Contato / Suporte", "Instagram: @criador_xcution", true).clicked() {
+                        // Abrir Instagram (would need intent, for now just notify)
+                        self.notify("Abra o Instagram e busque @criador_xcution");
+                    }
                 });
                 ui.add_space(12.0);
             });
