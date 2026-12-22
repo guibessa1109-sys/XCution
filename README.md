@@ -12,27 +12,51 @@ Workspace de IA **100% local** para Android: Rust puro na UI, llama.cpp como mot
 
 | Fase | Conteúdo | Estado |
 |---|---|---|
-| 0 | Scaffold Rust + egui + CI + APK de validação | ✅ em andamento |
-| 1 | llama.cpp FFI + model manager + downloader HF + probe | ⏳ |
-| 2 | UI completa (drawer, settings, chat, logo) | 🟡 shell pronto, polimento pendente |
-| 3 | Skills / Skill Master / plugins / MCP local | ⏳ |
-| 4 | Catálogo verificado + testes + release | ⏳ |
+| 0 | Scaffold Rust + egui + CI + APK de validação | ✅ |
+| 1 | llama.cpp FFI (shim C++ próprio) + downloader HF (resume + SHA-256) + GGUF header + probe | ✅ código pronto (binário do motor só compila no CI com NDK) |
+| 2 | UI completa: chat streaming, trabalhos, biblioteca, downloads, settings, personalizar | ✅ |
+| 3 | Skills / Skill Master (gate em Rust) / ferramentas nativas / servidor MCP local | ✅ |
+| 4 | Catálogo verificado + testes + APK no CI | 🟡 catálogo parcialmente verificado; APK gerado pelo Actions |
+
+## O que o app faz (v0.4)
+
+- **Chat local**: streaming de tokens, parar, regenerar, copiar, histórico persistente em JSON.
+- **Trabalhos**: conversas de longo prazo com o mesmo motor, separadas do chat.
+- **Modelos**: catálogo de 19 GGUF (Mistral 5, Qwen 3, Nemotron 3, gpt-oss, Gemma 4, Kimi K3) com download direto do Hugging Face (retomada via Range + verificação SHA-256), importação de `.gguf` locais e probe de memória por modelo.
+- **Contexto nativo preservado**: `n_ctx = 0` no llama.cpp; o KV cache quantiza (q8_0 → q4_0) para caber, nunca o contexto.
+- **Skills**: camada de política versionada; a **Skill Master** (prioridade 1000) precede tudo e define quais ferramentas locais podem rodar — o gate é aplicado em Rust, não só no prompt.
+- **Ferramentas locais** (Rust puro, sem rede): calculadora, notas, hora, busca na biblioteca, info do aparelho. O modelo as chama via `<tool_call>` e recebe o resultado.
+- **MCP local**: servidor JSON-RPC 2.0 em `127.0.0.1:7827` (opcional) expõe as mesmas ferramentas + `xcution.chat.complete`.
+- **Biblioteca**: notas + arquivos de texto indexados localmente, com busca full-text.
+- **Privacidade**: nada sai do aparelho exceto o download do GGUF. Sem conta, sem API key, sem telemetria.
 
 ## Estrutura
 
 ```
 src/            app Rust (egui + eframe)
+  app.rs        UI (telas, chat, drawer, settings)
+  engine.rs     motor: worker thread + FFI + streaming
+  download.rs   downloader HF (resume, SHA-256, progresso)
+  models.rs     modelos GGUF locais (scan + delete)
+  gguf.rs       parser do cabeçalho GGUF (contexto nativo, KV)
+  catalog.rs    catálogo + classificação por aparelho
+  chat.rs       histórico JSON + export JSON/MD
+  skills.rs     skills + política (Skill Master) + gate de tools
+  tools.rs      ferramentas nativas + calculadora + parser <tool_call>
+  mcp.rs        servidor MCP local (tiny_http, JSON-RPC 2.0)
+  library.rs    notas + arquivos + busca full-text
+native/         ponte C++ (xcution_llama.cpp) sobre llama.cpp
 catalog/        catálogo de modelos GGUF (models.json)
 android/        recursos Android (ícone, assets)
 branding/       logo e identidade visual
 docs/           arquitetura, roadmap, modelos, segurança, build
 spec/           especificação de UI e funcionalidades
-skills/         pacotes de skill (Skill Master etc.)
-plugins/        plugins locais
-mcp/            servidor MCP local (127.0.0.1)
+skills/         skill master embutida (placeholder até o usuário instalar a definitiva)
+plugins/        plugins locais (ferramentas nativas em tools.rs)
+mcp/            docs do servidor MCP local
 instructions/   prompts de sistema e políticas
 libraries/      bibliotecas de apoio / vendor
-scripts/        utilitários (geração de ícone etc.)
+scripts/        utilitários (ícones, backup, build do llama.cpp no CI)
 ```
 
 ## Build

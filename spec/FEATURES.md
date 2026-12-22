@@ -1,5 +1,12 @@
 # Especificação de funcionalidades
 
+> Status v0.4: implementados — chat com streaming/parar/regenerar/copiar,
+> trabalhos, catálogo + download HF (resume/SHA-256), GGUF header real, skills
+> com gate em Rust, 5 ferramentas nativas, servidor MCP local, biblioteca
+> (notas + arquivos), personalizar (acento/fonte/densidade/prompt), export
+> JSON/MD. Pendentes — SAF para importar `.gguf`, RAG/embeddings, mmproj/visão,
+> plugins WASM, cliente MCP externo, geração de imagens.
+
 ## 1. Chat local
 - Conversa com o modelo GGUF selecionado, streaming de tokens, parar/regenerar/editar.
 - Contexto nativo do modelo preservado; medidor de uso de contexto mostra tokens usados / nativos e a pegada de KV.

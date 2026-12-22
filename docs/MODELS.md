@@ -22,9 +22,9 @@ O XCution **não** limita o contexto: usa o valor nativo do modelo. Como isso cu
 - `q8_0`: KV cache em 8 bits (qualidade quase igual ao FP16)
 - `q4_0`: KV cache em 4 bits (cabe mais contexto)
 
-O seletor automático tenta `q8_0` e cai para `q4_0` se necessário. O tamanho do contexto permanece o nativo.
+O seletor automático tenta `q8_0` e cai para `q4_0` se necessário (configurável: auto/q8/q4/f16). O tamanho do contexto permanece o nativo (`n_ctx = 0` no llama.cpp).
 
-Na Fase 1, o contexto exato de cada modelo será lido do **cabeçalho GGUF** (`*.context_length`), substituindo as estimativas iniciais do catálogo.
+Quando o GGUF está no aparelho, o app lê o **cabeçalho GGUF** (`*.context_length`, camadas, cabeças GQA) e usa esses valores exatos no probe e no carregamento, substituindo as estimativas do catálogo. O card do modelo mostra `ctx nativo (GGUF)` quando lido do arquivo.
 
 ## Licenças
 

@@ -1,15 +1,37 @@
 //! XCution — workspace de IA local-first.
 //!
-//! App 100% Rust (UI em egui/eframe). O motor de inferência (llama.cpp via FFI)
-//! entra na Fase 1; esta casca já valida a cadeia de build Android.
+//! App 100% Rust: UI em egui/eframe, inferência via llama.cpp (FFI),
+//! downloads GGUF do Hugging Face, biblioteca local, skills de política,
+//! ferramentas nativas e servidor MCP local. Sem contas, sem API keys,
+//! sem backend.
 
 mod app;
 mod catalog;
+mod chat;
 mod device;
+mod download;
+mod engine;
+mod gguf;
 mod icons;
+mod library;
+mod mcp;
+mod models;
+mod settings;
+mod skills;
 mod theme;
+mod tools;
 
 pub use app::XCutionApp;
+
+/// Resolve o diretório de dados do app (privado). Em Android usa o
+/// `internal_data_path()` do AndroidApp; fora dele (dev/teste) cai num
+/// diretório temporário estável.
+fn resolve_data_dir(internal: Option<std::path::PathBuf>) -> std::path::PathBuf {
+    if let Some(p) = internal {
+        return p;
+    }
+    std::env::temp_dir().join("xcution-data")
+}
 
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -19,18 +41,32 @@ pub fn android_main(app: android_activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("XCution"),
     );
-    log::info!("XCution starting (Phase 0)");
+
+    // Captura os paths ANTES de mover o AndroidApp para o eframe.
+    let data_dir = resolve_data_dir(app.internal_data_path());
+    let export_dir = app.external_data_path();
+    if let Err(e) = std::fs::create_dir_all(&data_dir) {
+        log::error!("falha ao criar data_dir: {e}");
+    }
+    log::info!("XCution 0.4 starting; data_dir={}", data_dir.display());
 
     let options = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()
     };
 
-    if let Err(err) = eframe::run_native(
+    let result = eframe::run_native(
         "XCution",
         options,
-        Box::new(|cc| Ok(Box::new(XCutionApp::new(cc)))),
-    ) {
+        Box::new(move |cc| {
+            Ok(Box::new(XCutionApp::new(
+                cc,
+                data_dir.clone(),
+                export_dir.clone(),
+            )))
+        }),
+    );
+    if let Err(err) = result {
         log::error!("XCution failed to start: {err}");
     }
 }

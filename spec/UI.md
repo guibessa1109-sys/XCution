@@ -43,19 +43,28 @@ Removidos do drawer: Programado, Estudantes, Vídeos.
 
 ### 3. Configurações
 Cards agrupados por seção:
-- Topo: Modelo padrão, Skill Master.
-- `PREFERÊNCIAS`: Tema, Contexto ("Nativo (sem corte)"), Precisão do KV ("Auto (q8 → q4)").
-- `DADOS E PRIVACIDADE`: Histórico (Local), Exportar conversas, Limpar conversas.
-- `SOBRE`: Versão, Privacidade, Licença.
+- `MODELO E MOTOR`: modelo selecionado, precisão do KV (ciclo auto→q8→q4→f16), threads (0 = automático).
+- `AMOSTRAGEM`: temperatura, top_p, top_k, repeat_penalty, máx. tokens (0 = até o fim do contexto nativo).
+- `POLÍTICA E FERRAMENTAS`: Skill Master (toggle), Skills instaladas, ferramentas locais (toggle), Plugins & MCP.
+- `DADOS E PRIVACIDADE`: conversas (local), exportar (JSON/MD), limpar tudo, caminho dos dados.
+- `SOBRE`: versão, privacidade, licença, estado do motor.
 
 ### 4. Modelos
 - Card do aparelho: tier, arquitetura, núcleos, RAM total/disponível, barra de armazenamento, aviso de contexto nativo.
-- Lista agrupada por família. Cada card (92 px) mostra: nome, vendor/parâmetros/ativos/quantização/tamanho, linha de contexto (`ctx nativo`, KV MB/1k, pegada q8 e q4) e badge de status (`RODA`, `APERTADO`, `NÃO CABE AQUI`, `REQUER PC`).
-- Modelos não habilitados ficam visíveis em cinza e não selecionáveis; toque mostra o motivo.
-- Selecionado: fundo `CRIMSON_DIM` + borda `CRIMSON`.
+- Busca por nome/família + botão de re-probe.
+- Seção `DOWNLOADS` com barra de progresso, velocidade, cancelar/limpar.
+- Lista agrupada por família. Cada card mostra: nome, vendor/parâmetros/ativos/quantização/tamanho, linha de contexto (com dados do GGUF real quando baixado: `ctx nativo (GGUF)`, summary, pegada q8/q4) e badge de status (`RODA`, `APERTADO`, `NÃO CABE AQUI`, `REQUER PC`).
+- Ações por modelo: Baixar (ou progresso), Carregar/Descarregar, Selecionar, Excluir, Tentar de novo.
+- Modelos não habilitados ficam visíveis em cinza; o motivo aparece no card.
+- Selecionado: fundo `accent_dim` + borda `accent`.
 
-### 5. Stubs (Fase 0)
-Biblioteca, Plugins, Imagens, Personalizar, Skill Master e Instaladas abrem uma tela com botão voltar, logo, título e descrição do que entra na fase correspondente.
+### 4b. Telas de extensão (v0.4)
+- **Biblioteca**: busca full-text, CRUD de notas, lista de arquivos indexados.
+- **Plugins & MCP**: lista de ferramentas nativas com status da política (permitida/bloqueada), toggle de ferramentas, servidor MCP (toggle, porta, status, endpoint).
+- **Imagens**: tela informativa (geração de imagem fora do escopo atual).
+- **Personalizar**: presets de acento, tamanho de fonte, modo compacto, prompt de sistema adicional.
+- **Skills**: lista com prioridade/origem/status, ativar/desativar, editar, excluir, formulário de instalação/substituição.
+- **Skill Master**: descrição da camada, toggle, instalação da versão definitiva.
 
 ## Identidade
 - Logo: "X" em dois traços crimson (um escuro→claro), losango externo translúcido, anel central. Desenhado via painter na UI e gerado em PNG/SVG em `branding/`.

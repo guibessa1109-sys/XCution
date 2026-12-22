@@ -28,6 +28,12 @@ pub enum Icon {
     Info,
     Shield,
     Check,
+    Stop,
+    Refresh,
+    Edit,
+    Folder,
+    Play,
+    Copy,
 }
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, primary: bool) -> Response {
@@ -35,9 +41,9 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, primary: bool) -> Respons
     let painter = ui.painter();
     if primary {
         let bg = if resp.hovered() {
-            theme::CRIMSON_LIGHT
+            theme::accent_light()
         } else {
-            theme::CRIMSON
+            theme::accent()
         };
         painter.circle_filled(rect.center(), size * 0.5, bg);
     } else if resp.hovered() {
@@ -195,6 +201,41 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32
             painter.line_segment([pt(-0.26, 0.02), pt(-0.06, 0.22)], st);
             painter.line_segment([pt(-0.06, 0.22), pt(0.28, -0.22)], st);
         }
+        Icon::Stop => {
+            let r = Rect::from_center_size(c, Vec2::splat(s * 0.46));
+            painter.rect_filled(r, CornerRadius::same(3), color);
+        }
+        Icon::Refresh => {
+            painter.circle_stroke(c, s * 0.28, st);
+            painter.line_segment([pt(0.18, -0.2), pt(0.3, -0.06)], st);
+            painter.line_segment([pt(0.18, -0.2), pt(0.02, -0.16)], st);
+        }
+        Icon::Edit => {
+            painter.line_segment([pt(-0.24, 0.24), pt(0.18, -0.18)], st);
+            painter.line_segment([pt(0.18, -0.18), pt(0.28, -0.28)], st);
+            painter.line_segment([pt(-0.24, 0.24), pt(-0.12, 0.26)], st);
+        }
+        Icon::Folder => {
+            let pts = vec![
+                pt(-0.32, -0.2),
+                pt(-0.06, -0.2),
+                pt(0.0, -0.1),
+                pt(0.32, -0.1),
+                pt(0.32, 0.24),
+                pt(-0.32, 0.24),
+            ];
+            painter.add(Shape::closed_line(pts, st));
+        }
+        Icon::Play => {
+            let pts = vec![pt(-0.2, -0.28), pt(0.28, 0.0), pt(-0.2, 0.28)];
+            painter.add(Shape::closed_line(pts, st));
+        }
+        Icon::Copy => {
+            let a = Rect::from_center_size(pt(-0.08, -0.08), Vec2::splat(s * 0.38));
+            let b = Rect::from_center_size(pt(0.08, 0.08), Vec2::splat(s * 0.38));
+            painter.rect_stroke(a, CornerRadius::same(2), st, StrokeKind::Inside);
+            painter.rect_stroke(b, CornerRadius::same(2), st, StrokeKind::Inside);
+        }
     }
 }
 
@@ -208,11 +249,7 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect) {
     let c = rect.center();
     let r = rect.width() * 0.5;
 
-    painter.circle_filled(
-        c,
-        r * 0.95,
-        Color32::from_rgba_unmultiplied(255, 46, 77, 14),
-    );
+    painter.circle_filled(c, r * 0.95, theme::accent_rgba(14));
 
     let w = (r * 0.2).max(2.0);
     painter.line_segment(
@@ -220,14 +257,14 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect) {
             c + egui::vec2(-r * 0.6, -r * 0.6),
             c + egui::vec2(r * 0.6, r * 0.6),
         ],
-        Stroke::new(w, theme::CRIMSON),
+        Stroke::new(w, theme::accent()),
     );
     painter.line_segment(
         [
             c + egui::vec2(r * 0.6, -r * 0.6),
             c + egui::vec2(-r * 0.6, r * 0.6),
         ],
-        Stroke::new(w, theme::CRIMSON_LIGHT),
+        Stroke::new(w, theme::accent_light()),
     );
 
     let d = r * 0.86;
@@ -239,16 +276,13 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect) {
     ];
     painter.add(Shape::closed_line(
         pts,
-        Stroke::new(
-            (r * 0.055).max(1.0),
-            Color32::from_rgba_unmultiplied(255, 46, 77, 140),
-        ),
+        Stroke::new((r * 0.055).max(1.0), theme::accent_rgba(140)),
     ));
 
     painter.circle_filled(c, r * 0.1, theme::BG);
     painter.circle_stroke(
         c,
         r * 0.1,
-        Stroke::new((r * 0.05).max(1.0), theme::CRIMSON),
+        Stroke::new((r * 0.05).max(1.0), theme::accent()),
     );
 }

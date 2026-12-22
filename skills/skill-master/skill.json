@@ -1,10 +1,11 @@
 {
   "id": "skill-master",
   "name": "Skill Master",
-  "version": "0.0.1-placeholder",
-  "description": "Placeholder. A skill definitiva enviada pelo usuário será instalada aqui e passa a ser a política de prioridade máxima do XCution.",
+  "version": "0.1.0-placeholder",
+  "description": "Camada de politica de prioridade maxima do XCution. Placeholder embutido: sera substituido automaticamente quando o usuario instalar a Skill Master definitiva (mesmo id).",
   "priority": 1000,
   "always_apply": true,
-  "tools_allow": [],
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
   "placeholder": true
 }

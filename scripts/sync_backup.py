@@ -20,9 +20,8 @@ SKIP_SUFFIX = (".apk", ".aab", ".gguf", ".part")
 
 def iter_files(base):
     for cur, dirs, files in os.walk(base):
-        dirs[:] = sorted(
-            d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
-        )
+        # Mantém .github (workflow do CI) e .gitignore; só pula .git/target/etc.
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for f in sorted(files):
             if f.endswith(SKIP_SUFFIX):
                 continue

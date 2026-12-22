@@ -15,16 +15,16 @@
 - Nenhum upload. Nenhuma chamada em background.
 - Permissão Android: apenas `INTERNET` (download de modelos). `usesCleartextTraffic=false`.
 
-## Skill Master
+## Skill Master (implementado)
 
-A skill enviada pelo usuário será aplicada como **camada de política** antes de qualquer requisição ao modelo:
+A Skill Master é aplicada como **camada de política** antes de qualquer requisição ao modelo:
 
-1. A skill é carregada e validada (schema, versão, hash).
-2. O texto da política é injetado como mensagem de sistema de maior prioridade.
-3. Ferramentas/plugins só são expostos se a política permitir.
-4. A saída pode passar por filtros declarados na skill.
+1. A skill é carregada e validada (`skill.json` parseado; instruções obrigatórias; sem path traversal no arquivo de instruções).
+2. O texto da política é injetado no prompt de sistema com prioridade máxima (antes do prompt do usuário e de outras skills).
+3. Ferramentas só são expostas se a política permitir — a política efetiva é a **interseção** das `tools_allow` das skills ativas + `tools_enabled`.
+4. O gate é executado em Rust (`tools::execute` recusa antes de qualquer efeito colateral), e o mesmo gate vale para o servidor MCP local.
 
-**Limite honesto**: isso é um guardrail de prompt, não um sandbox criptográfico. Modelos podem ser induzidos a ignorar instruções; por isso o gate de ferramentas fica no código Rust (fora do modelo), e não só no prompt.
+**Limite honesto**: a injeção de política é um guardrail de prompt, não um sandbox criptográfico — o modelo pode, em tese, ser induzido a ignorar instruções. Por isso as *ações* (executar ferramenta, excluir nota, etc.) ficam atrás de código Rust que não depende de o modelo obedecer.
 
 ## Modelos e arquivos
 

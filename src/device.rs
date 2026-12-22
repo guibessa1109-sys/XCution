@@ -58,12 +58,19 @@ impl DeviceProfile {
     }
 
     /// Retorna (necessário com KV q8_0, necessário com KV q4_0), em GB,
-    /// preservando o contexto nativo do modelo.
-    pub fn model_footprint_gb(&self, m: &ModelEntry) -> (f32, f32) {
+    /// preservando o contexto nativo do modelo. Usa o cabeçalho GGUF real
+    /// quando disponível (contexto nativo + KV por token exatos).
+    pub fn model_footprint_gb(&self, m: &ModelEntry, info: Option<&crate::gguf::GgufInfo>) -> (f32, f32) {
         let weights = m.size_gb;
-        let kv_fp16 = m.kv_mb_per_1k * (m.context_native as f32 / 1024.0) / 1024.0;
-        let kv_q8 = kv_fp16 * 0.5;
-        let kv_q4 = kv_fp16 * 0.25;
+        let ctx = info
+            .and_then(|i| i.ctx_native())
+            .unwrap_or(m.context_native);
+        let kv_fp16_gb = match info.and_then(|i| i.kv_bytes_per_token_fp16()) {
+            Some(bytes_per_tok) => (bytes_per_tok as f64 * ctx as f64 / 1e9) as f32,
+            None => m.kv_mb_per_1k * (ctx as f32 / 1024.0) / 1024.0,
+        };
+        let kv_q8 = kv_fp16_gb * 0.5;
+        let kv_q4 = kv_fp16_gb * 0.25;
         let overhead = 0.35;
         (weights + kv_q8 + overhead, weights + kv_q4 + overhead)
     }

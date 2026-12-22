@@ -44,17 +44,52 @@ App Android **local-first** de IA: conversa, trabalhos longos, biblioteca e plug
 4. **Classificação** — `RODA` (≤65% da RAM), `APERTADO` (≤125%, usa swap), `NÃO CABE AQUI` (desabilitado neste aparelho), `REQUER PC` (desabilitado em qualquer celular: >40B parâmetros, ativos >40B ou arquivo >30 GB).
 5. **Build enxuto** — `opt-level = "s"`, LTO, `strip`, sem assets pesados; ícones e logo desenhados via painter.
 
-## Fluxo de uma mensagem (Fase 1+)
+## Fluxo de uma mensagem
 
 ```
-input → skill master (política) → monta prompt → llama.cpp (GGUF mmap, KV q8/q4)
+input → prompt de sistema (identidade → skills por prioridade → prompt do usuário
+      → docs das ferramentas permitidas pela política)
+      → llama.cpp (GGUF mmap, n_ctx nativo, KV q8/q4)
       → stream de tokens → UI → histórico local
+      → se o modelo emitiu <tool_call>: gate em Rust → executa ferramenta
+        → resultado vira mensagem de usuário → continuação (máx. 3 rodadas)
 ```
 
-## Dados locais
+A camada de política (`SkillBook::policy`) é a interseção das `tools_allow` das
+skills ativas (ausente = todas, `[]` = nenhuma). O gate é checado em
+`tools::execute` antes de qualquer efeito colateral — o modelo não contorna
+pedindo no prompt.
 
-- Modelos: `filesDir/models/<id>.gguf`
-- Catálogo: embutido em `catalog/models.json` (atualizável)
-- Histórico: `filesDir/conversations/*.json`
-- Skills: `filesDir/skills/<pack>`
+## Motor (engine.rs)
+
+- Worker thread `xcution-engine` possui o handle do llama.cpp; comandos por
+  canal (`Load`, `Generate`, `Complete` one-shot do MCP, `Unload`, `Shutdown`).
+- Eventos (`Loaded`, `Token`, `Done`, …) voltam por canal para a UI.
+- Ponte C++ `native/xcution_llama.cpp` (API C estável): `xc_load` com
+  `load_mode = LLAMA_LOAD_MODE_MMAP`, `cp.n_ctx = 0` (contexto nativo),
+  `n_batch/n_ubatch = 512`, `type_k/type_v` configuráveis, flash attention auto,
+  `xc_format_chat` usa o chat template do GGUF (fallback interno se ausente),
+  `xc_generate` com callback de token + callback de parada.
+- Sem `vendor/llama` (build local), `build.rs` define `xcution_no_llama` e o
+  app compila com backend stub — a UI avisa que o motor só existe no APK do CI.
+
+## Servidor MCP (mcp.rs)
+
+- `tiny_http` em `127.0.0.1:<porta>` (padrão 7827), JSON-RPC 2.0.
+- Métodos: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+  `prompts/list`; notificações respondem 202.
+- Tools: as nativas permitidas pela política + `xcution.chat.complete`
+  (geração one-shot via `EngineClient`), `xcution.models.list`,
+  `xcution.library.search`, `xcution.skills.list`.
+- Falha de bind não derruba o app (apenas aviso).
+
+## Dados locais (filesDir privado do app)
+
+- Modelos: `models/*.gguf` (+ `.part` de downloads em andamento)
+- Catálogo: embutido em `catalog/models.json`
+- Histórico: `chats/<id>.json`
+- Biblioteca: `library/notes.json` + `library/files/`
+- Skills: `skills/<id>/{skill.json,INSTRUCTIONS.md}` (substituem a embutida por id)
+- Settings: `settings.json`
+- Export: `exports/` (+ cópia best-effort em `Download/XCution/export`)
 - Nenhum dado sai do aparelho; a rede só é usada para baixar GGUF do Hugging Face.
