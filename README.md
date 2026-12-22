@@ -20,6 +20,7 @@ Workspace de IA **100% local** para Android: Rust puro na UI, llama.cpp como mot
 | 3 | Skills / Skill Master (gate em Rust) / ferramentas nativas / servidor MCP local | ✅ |
 | 4 | Catálogo verificado + testes + APK no CI | ✅ APK release assinado no CI |
 | 5 | **Correções UI/UX v0.9** — layout chat, Skill Master dialog, sub-telas fixas, biblioteca/galeria do aparelho, anexos, Full Power, SKW skills pack | ✅ |
+| 6 | **Correções v0.9.1** — layout chat definitivo (botão enviar sempre visível), remoção settings de amostragem, fix crash pós-download modelo | ✅ |
 
 ## APK
 
@@ -33,7 +34,7 @@ O APK é compilado automaticamente pelo GitHub Actions a cada push na `main`:
 
 Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (permitir instalar de fontes desconhecidas). Detalhes em `docs/BUILD.md`.
 
-## O que o app faz (v0.9)
+## O que o app faz (v0.9.1)
 
 - **Chat local**: streaming de tokens, parar, regenerar, copiar, histórico persistente em JSON.
 - **Trabalhos**: conversas de longo prazo com o mesmo motor, separadas do chat.

@@ -1177,36 +1177,88 @@ impl XCutionApp {
                 });
                 ui.add_space(8.0);
 
+                // Anexos pendentes (chips acima do compositor)
+                if !self.pending_attachments.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Anexos:").size(11.0).color(theme::MUTED));
+                        for a in &self.pending_attachments {
+                            if ui.small_button(format!("✕ {} {}", a.kind_label(), a.name)).clicked() {
+                                self.pending_attachments.retain(|x| x.path != a.path);
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+
                 Frame::NONE
                     .fill(theme::SURFACE)
                     .stroke(Stroke::new(1.0, theme::accent_soft()))
                     .corner_radius(CornerRadius::same(22))
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(ui, |ui| {
+                        // Layout: + | input (flex) | [Full Power badge] | send/stop
+                        // Reserve space for send/stop button (40px + margin)
+                        let send_stop_width = 52.0;
                         ui.horizontal(|ui| {
+                            // Botão "+" abre menu flutuante
                             if icons::icon_button(ui, Icon::Plus, 36.0, false).clicked() {
-                                let kind = match self.segment {
-                                    Segment::Chat => "chat",
-                                    Segment::Work => "trabalho",
-                                };
-                                self.new_conversation(kind);
+                                self.plus_menu_open = !self.plus_menu_open;
                             }
+
+                            // Input ocupa o espaço restante menos o botão send/stop
+                            let available = ui.available_width();
                             let edit = egui::TextEdit::multiline(&mut self.input)
                                 .frame(Frame::NONE)
                                 .desired_rows(1)
-                                .desired_width(f32::INFINITY)
+                                .desired_width((available - send_stop_width).max(100.0))
                                 .hint_text(
                                     RichText::new("Pergunte ao XCution…").color(theme::FAINT),
                                 )
                                 .text_color(theme::TEXT)
                                 .font(FontId::proportional(16.0));
                             ui.add(edit);
+
+                            // Badge Full Power
+                            if self.settings.full_power {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    vec2(80.0, 28.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    rect,
+                                    CornerRadius::same(14),
+                                    theme::accent_dim(),
+                                );
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    CornerRadius::same(14),
+                                    Stroke::new(1.0, theme::accent()),
+                                    StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "FULL POWER",
+                                    FontId::proportional(10.0),
+                                    theme::accent_light(),
+                                );
+                            }
+
+                            // Botão Enviar/Parar (sempre visível à direita, largura fixa)
+                            let (btn_rect, btn_resp) = ui.allocate_exact_size(
+                                vec2(send_stop_width, 40.0),
+                                Sense::click(),
+                            );
                             if self.generating {
-                                if icons::icon_button(ui, Icon::Stop, 40.0, true).clicked() {
+                                icons::draw_icon(ui.painter(), btn_rect, Icon::Stop, theme::accent());
+                                if btn_resp.clicked() {
                                     stop = true;
                                 }
-                            } else if icons::icon_button(ui, Icon::Send, 40.0, true).clicked() {
-                                send = true;
+                            } else {
+                                icons::draw_icon(ui.painter(), btn_rect, Icon::Send, theme::accent());
+                                if btn_resp.clicked() {
+                                    send = true;
+                                }
                             }
                         });
                     });
@@ -1215,13 +1267,77 @@ impl XCutionApp {
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(
-                            "Trabalhos: tarefas maislongas com etapas, ferramentas locais e histórico próprio.",
+                            "Trabalhos: tarefas mais longas com etapas, ferramentas locais e histórico próprio.",
                         )
                         .size(11.0)
                         .color(theme::FAINT),
                     );
                 }
             });
+
+        // Menu "+" flutuante (aparece acima do painel bottom)
+        if self.plus_menu_open {
+            egui::Area::new(egui::Id::new("plus_menu"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::LEFT_BOTTOM, vec2(20.0, -100.0))
+                .show(ui.ctx(), |ui| {
+                    Frame::NONE
+                        .fill(theme::SURFACE)
+                        .stroke(Stroke::new(1.0, theme::accent_soft()))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(180.0);
+                            ui.vertical(|ui| {
+                                if ui.button("🔌 Plugins").clicked() {
+                                    self.screen = Screen::Plugins;
+                                    self.plus_menu_open = false;
+                                }
+                                if ui.button("🛡 Skills").clicked() {
+                                    self.screen = Screen::Skills;
+                                    self.plus_menu_open = false;
+                                }
+                                ui.separator();
+                                if ui.button("📷 Fotos (anexar imagens)").clicked() {
+                                    self.open_picker(PickerMode::Photos);
+                                    self.plus_menu_open = false;
+                                }
+                                if ui.button("📄 Arquivos (anexar qualquer)").clicked() {
+                                    self.open_picker(PickerMode::Files);
+                                    self.plus_menu_open = false;
+                                }
+                                ui.separator();
+                                let mut fp = self.settings.full_power;
+                                if ui.checkbox(&mut fp, "🧠 Full Power").changed() {
+                                    self.settings.full_power = fp;
+                                    self.save_settings();
+                                }
+                                if ui.button("➕ Nova conversa").clicked() {
+                                    let kind = match self.segment {
+                                        Segment::Chat => "chat",
+                                        Segment::Work => "trabalho",
+                                    };
+                                    self.new_conversation(kind);
+                                    self.plus_menu_open = false;
+                                }
+                            });
+                        });
+                });
+        }
+        // Fecha menu se clicar fora (backdrop invisível)
+        if self.plus_menu_open {
+            egui::Area::new(egui::Id::new("plus_menu_backdrop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    let rect = ui.ctx().viewport_rect();
+                    let (_, resp) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
+                    if resp.clicked() {
+                        self.plus_menu_open = false;
+                    }
+                });
+        }
+
         if send {
             self.send_message();
         }
@@ -3041,62 +3157,7 @@ impl XCutionApp {
                     );
                 });
 
-                section_label(ui, "AMOSTRAGEM");
-                card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Temperatura").size(12.5).color(theme::MUTED));
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.temp, 0.0..=2.0))
-                            .changed()
-                        {
-                            self.save_settings();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("top_p").size(12.5).color(theme::MUTED));
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.top_p, 0.05..=1.0))
-                            .changed()
-                        {
-                            self.save_settings();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("top_k").size(12.5).color(theme::MUTED));
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.top_k, 1..=200))
-                            .changed()
-                        {
-                            self.save_settings();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("repeat_penalty")
-                                .size(12.5)
-                                .color(theme::MUTED),
-                        );
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.repeat_penalty, 1.0..=2.0))
-                            .changed()
-                        {
-                            self.save_settings();
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Máx. tokens (0 = até o fim do contexto nativo)")
-                                .size(12.5)
-                                .color(theme::MUTED),
-                        );
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.max_tokens, 0..=8192))
-                            .changed()
-                        {
-                            self.save_settings();
-                        }
-                    });
-                });
+
 
                 section_label(ui, "POLÍTICA E FERRAMENTAS");
                 card(ui, |ui| {
@@ -3161,7 +3222,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.0", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.1", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,
