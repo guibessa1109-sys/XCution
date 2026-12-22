@@ -26,7 +26,14 @@ Workflow: `.github/workflows/android.yml`. A cada push na `main` (ou `workflow_d
 3. Em **Artifacts**, baixa `XCution-apk.zip` e extrai o `XCution.apk`.
 4. Instala no aparelho (permitir "instalar de fontes desconhecidas").
 
-> O APK do CI é assinado com keystore de debug gerado no runner. Para release, configurar `[package.metadata.android.signing.release]` com um keystore próprio fora do repositório.
+> **Assinatura**: o `cargo-apk 0.10` exige chave para `--release`. O workflow usa o
+> keystore PKCS12 fixo guardado nos secrets do repositório
+> `XCUTION_KEYSTORE_B64` (base64) e `XCUTION_KEYSTORE_PASSWORD`, então a
+> assinatura é estável entre builds e o APK novo instala por cima do anterior.
+> Se os secrets não existirem (ex.: PR de fork), o workflow gera um keystore
+> efêmero só para não travar o build (a assinatura muda a cada build). Para
+> trocar a chave, gere outro PKCS12 e atualize os dois secrets — nunca commite
+> o keystore.
 
 ## Build local (opcional)
 

@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vendor/llama
-          key: llama-b13586-arm64-v8a-static-v2
+          key: llama-b13586-arm64-v8a-static-v3
 
       - name: Build llama.cpp for Android (arm64-v8a, static)
         if: steps.cache-llama.outputs.cache-hit != 'true'
@@ -66,10 +66,45 @@ jobs:
       - name: Install cargo-apk
         run: cargo install cargo-apk --version 0.10.0 --locked
 
+      # cargo-apk 0.10 EXIGE chave para build --release (MissingReleaseKey).
+      # Usa o keystore fixo guardado nos secrets do repositorio (assinatura
+      # estavel entre builds, permite atualizar o app por cima). Se o secret
+      # nao existir (ex.: PR de fork), gera um keystore efemero so para o
+      # build nao travar.
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.XCUTION_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.XCUTION_KEYSTORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/xcution-release.p12"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+            PASS="$KEYSTORE_PASSWORD"
+            echo "Usando keystore do secret XCUTION_KEYSTORE_B64 (assinatura estavel)."
+          else
+            PASS="$(openssl rand -hex 24)"
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias xcution \
+              -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=XCution CI, O=XCution, C=BR" >/dev/null 2>&1
+            echo "::warning::Secret XCUTION_KEYSTORE_B64 ausente; usando keystore efemero (a assinatura muda a cada build)."
+          fi
+          chmod 600 "$KS"
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+
       - name: Build release APK
         env:
           XCUTION_LLAMA_DIR: ${{ github.workspace }}/vendor/llama
         run: cargo apk build --release --target aarch64-linux-android
+
+      - name: Inspect APK
+        run: |
+          APK="$(find target -name '*.apk' | head -1)"
+          test -n "$APK" || { echo "nenhum APK encontrado" >&2; exit 1; }
+          echo "APK: $APK ($(du -h "$APK" | cut -f1))"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/|AndroidManifest.xml|resources.arsc' || true
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | head -8
 
       - name: Show artifacts
         run: find target -name "*.apk" -printf "%p %k KB\n"
@@ -78,6 +113,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: XCution-apk
-          path: target/aarch64-linux-android/release/apk/*.apk
+          path: target/**/apk/*.apk
           if-no-files-found: error
           retention-days: 30

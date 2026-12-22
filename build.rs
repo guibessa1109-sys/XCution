@@ -85,6 +85,9 @@ fn main() {
             println!("cargo:rustc-link-lib=static={name}");
         }
     }
+    // Dependencias de sistema do ggml no Android (NDK sysroot).
     println!("cargo:rustc-link-lib=m");
+    println!("cargo:rustc-link-lib=dl");
+    println!("cargo:rustc-link-lib=log");
     println!("cargo:rerun-if-changed={}", lib_dir.display());
 }

@@ -58,8 +58,17 @@ cmake --build "$BUILD" --target llama -j"$(nproc)"
 # Nada para copiar aqui — apenas garantimos que o build usou c++_shared
 # (flag ANDROID_STL acima) para nao misturar runtime estatico/shared.
 
-cp "$SRC/include/llama.h" "$DEST/include/llama.h"
-cp "$SRC/ggml/include/ggml.h" "$DEST/include/ggml.h"
+# O llama.h do b13586 inclui ggml-cpu.h, ggml-backend.h, ggml-opt.h, gguf.h,
+# ggml-alloc.h... Copiamos TODOS os headers publicos das duas pastas.
+shopt -s nullglob
+for f in "$SRC"/include/*.h "$SRC"/ggml/include/*.h; do
+  cp -f "$f" "$DEST/include/"
+done
+shopt -u nullglob
+test -f "$DEST/include/llama.h" && test -f "$DEST/include/ggml-cpu.h" && test -f "$DEST/include/gguf.h" || {
+  echo "[build_llama] headers faltando em $DEST/include" >&2
+  exit 1
+}
 
 echo "[build_llama] archives encontrados:"
 find "$BUILD" -name "*.a" -print
