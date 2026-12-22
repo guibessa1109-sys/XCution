@@ -1179,14 +1179,18 @@ impl XCutionApp {
 
                 // Anexos pendentes (chips acima do compositor)
                 if !self.pending_attachments.is_empty() {
+                    let mut to_remove: Option<String> = None;
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Anexos:").size(11.0).color(theme::MUTED));
                         for a in &self.pending_attachments {
                             if ui.small_button(format!("✕ {} {}", a.kind_label(), a.name)).clicked() {
-                                self.pending_attachments.retain(|x| x.path != a.path);
+                                to_remove = Some(a.path.clone());
                             }
                         }
                     });
+                    if let Some(path) = to_remove {
+                        self.pending_attachments.retain(|x| x.path != path);
+                    }
                     ui.add_space(6.0);
                 }
 
