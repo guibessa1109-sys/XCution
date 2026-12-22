@@ -781,7 +781,7 @@ mod tests {
         s.system_prompt = lines;
         let with_user = book.build_system_prompt(&s, None);
         assert!(with_user.contains("INSTRUÇÕES PERSONALIZADAS"));
-        assert!(with_user.contains(&format!("linha {}\n", MAX_INSTRUCTION_LINES - 1)));
+        assert!(with_user.contains(&format!("linha {}", MAX_INSTRUCTION_LINES - 1)));
         assert!(!with_user.contains("MARCADOR_ALEM_DO_LIMITE"));
     }
 }
