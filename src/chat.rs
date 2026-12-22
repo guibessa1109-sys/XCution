@@ -14,12 +14,40 @@ pub enum Role {
     Tool,
 }
 
+/// Anexo de uma mensagem (foto ou arquivo do aparelho).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Attachment {
+    /// "image" ou "file".
+    #[serde(default)]
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        self.kind == "image"
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        if self.is_image() {
+            "imagem"
+        } else {
+            "arquivo"
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
     pub role: Role,
     pub text: String,
     #[serde(default)]
     pub created: u64,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
 }
 
 impl Message {
@@ -28,7 +56,13 @@ impl Message {
             role,
             text: text.into(),
             created: now(),
+            attachments: Vec::new(),
         }
+    }
+
+    pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
     }
 }
 
@@ -186,7 +220,15 @@ impl ChatStore {
                     Role::System => "Sistema",
                     Role::Tool => "Ferramenta",
                 };
-                md.push_str(&format!("**{who}:**\n\n{}\n\n---\n\n", m.text));
+                md.push_str(&format!("**{who}:**\n\n{}\n\n", m.text));
+                if !m.attachments.is_empty() {
+                    md.push_str("_Anexos:_\n");
+                    for a in &m.attachments {
+                        md.push_str(&format!("- {} ({}) — `{}`\n", a.name, a.kind_label(), a.path));
+                    }
+                    md.push('\n');
+                }
+                md.push_str("---\n\n");
             }
             let safe: String = c
                 .id

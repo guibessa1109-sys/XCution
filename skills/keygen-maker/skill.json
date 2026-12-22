@@ -1,0 +1,12 @@
+{
+  "id": "keygen-maker",
+  "name": "Gerador de Keygen - Reversar Serial",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser fazer keygen, entender algoritmo de serial/licenca, gerar chaves validas, ou transformar rotina de validacao em gerador. Nao dependa de palavra-chave. Cobre RE do algoritmo, reimplementacao e validador.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

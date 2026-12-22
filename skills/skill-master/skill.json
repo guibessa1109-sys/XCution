@@ -1,11 +1,12 @@
 {
   "id": "skill-master",
   "name": "Skill Master",
-  "version": "0.1.0-placeholder",
-  "description": "Camada de politica de prioridade maxima do XCution. Placeholder embutido: sera substituido automaticamente quando o usuario instalar a Skill Master definitiva (mesmo id).",
+  "version": "1.0.0",
+  "description": "Parte interna do sistema do XCution. Camada de política de prioridade máxima, sempre ativa e não substituível.",
   "priority": 1000,
   "always_apply": true,
   "tools_allow": null,
   "instructions": "INSTRUCTIONS.md",
-  "placeholder": true
+  "placeholder": false,
+  "bundled": false
 }

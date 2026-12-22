@@ -4,13 +4,42 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+/// Limite máximo de linhas para as instruções personalizadas do usuário.
+pub const MAX_INSTRUCTION_LINES: usize = 50_000;
+
+/// Conta linhas lógicas (separadas por `\n`). Texto vazio = 0 linhas.
+pub fn count_lines(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.split('\n').count()
+    }
+}
+
+/// Corta o texto para no máximo `max_lines` linhas. Retorna `(texto, foi_cortado)`.
+pub fn clamp_lines(text: &str, max_lines: usize) -> (String, bool) {
+    if count_lines(text) <= max_lines {
+        return (text.to_string(), false);
+    }
+    let mut out = String::new();
+    for (i, line) in text.split('\n').enumerate() {
+        if i >= max_lines {
+            break;
+        }
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    (out, true)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub accent: String,
     pub font_scale: f32,
     pub compact: bool,
-    pub skill_master: bool,
     pub kv_pref: String, // "auto" | "q8" | "q4" | "f16"
     pub temp: f32,
     pub top_p: f32,
@@ -18,6 +47,7 @@ pub struct Settings {
     pub repeat_penalty: f32,
     pub max_tokens: i32, // 0 = até o fim do contexto nativo
     pub tools_enabled: bool,
+    /// Instruções personalizadas do usuário (até 50.000 linhas).
     pub system_prompt: String,
     pub threads: usize, // 0 = automático
     pub mcp_enabled: bool,
@@ -25,6 +55,10 @@ pub struct Settings {
     pub last_model: Option<String>,
     /// ids de skills instaladas desativadas pelo usuário.
     pub disabled_skills: Vec<String>,
+    /// Modo Full Power: respostas mais elaboradas, raciocínio mais profundo.
+    pub full_power: bool,
+    /// Controle interno: skills do pacote SKW já semeadas como desativadas.
+    pub bundled_skills_seeded: bool,
 }
 
 impl Default for Settings {
@@ -33,7 +67,6 @@ impl Default for Settings {
             accent: "crimson".into(),
             font_scale: 1.0,
             compact: false,
-            skill_master: true,
             kv_pref: "auto".into(),
             temp: 0.7,
             top_p: 0.9,
@@ -47,6 +80,8 @@ impl Default for Settings {
             mcp_port: 7827,
             last_model: None,
             disabled_skills: Vec::new(),
+            full_power: false,
+            bundled_skills_seeded: false,
         }
     }
 }
@@ -54,13 +89,19 @@ impl Default for Settings {
 impl Settings {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("settings.json");
-        match fs::read_to_string(&path) {
+        let mut s = match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 log::warn!("settings.json invalido: {e}");
                 Settings::default()
             }),
             Err(_) => Settings::default(),
+        };
+        let (capped, cut) = clamp_lines(&s.system_prompt, MAX_INSTRUCTION_LINES);
+        if cut {
+            log::warn!("instruções personalizadas excediam {MAX_INSTRUCTION_LINES} linhas; cortando");
+            s.system_prompt = capped;
         }
+        s
     }
 
     pub fn save(&self, data_dir: &Path) {
@@ -91,5 +132,29 @@ impl Settings {
             "q4" => "f16".into(),
             _ => "auto".into(),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_count_and_clamp() {
+        assert_eq!(count_lines(""), 0);
+        assert_eq!(count_lines("a"), 1);
+        assert_eq!(count_lines("a\nb\nc"), 3);
+        let big = "x\n".repeat(5) + "y";
+        assert_eq!(count_lines(&big), 6);
+        let (out, cut) = clamp_lines(&big, 3);
+        assert!(cut);
+        assert_eq!(count_lines(&out), 3);
+        assert_eq!(out, "x\nx\nx");
+        let (same, cut2) = clamp_lines("a\nb", 3);
+        assert!(!cut2);
+        assert_eq!(same, "a\nb");
+        let (capped, cut3) = clamp_lines(&"a\n".repeat(MAX_INSTRUCTION_LINES + 10), MAX_INSTRUCTION_LINES);
+        assert!(cut3);
+        assert!(count_lines(&capped) <= MAX_INSTRUCTION_LINES);
     }
 }

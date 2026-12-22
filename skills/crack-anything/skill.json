@@ -1,0 +1,12 @@
+{
+  "id": "crack-anything",
+  "name": "Quebra Tudo - Crack Universal",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser crackear, destravar, remover trial/licenca/login/ativacao, burlar protecao, fazer keygen/patch/hook/proxy/repack, contornar verificacao, ou quando mostrar programa/jogo/app que bloqueia uso. Nao dependa de palavra-chave: detecte a intencao de crack/reversing. Orquestra automaticamente vuln-hunter (mapear falhas primeiro), vm-themida-breaker (quando houver VMProtect/Themida/packer/ofuscacao) e mta-cheat-suite (quando o alvo for MTA/GTA). Cobre qualquer alvo.",
+  "priority": 200,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

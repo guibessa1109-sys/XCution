@@ -1,0 +1,12 @@
+{
+  "id": "overlay-esp-base",
+  "name": "Base Overlay/ESP ImGui DX9-DX11",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser criar overlay, ESP, menu ImGui, hook de Present/EndScene, base interna/externa de cheat visual. Nao dependa de palavra-chave. Entrega base pronta para plugar features.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

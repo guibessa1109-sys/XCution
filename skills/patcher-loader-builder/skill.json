@@ -1,0 +1,12 @@
+{
+  "id": "patcher-loader-builder",
+  "name": "Criador de Patcher/Loader Distribuivel",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser criar patcher, loader, ativador, aplicador de patch, ou distribuir crack de forma reproduzivel. Nao dependa de palavra-chave. Gera patcher com backup, checagem de hash/build e aplicacao segura.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

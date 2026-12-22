@@ -1,0 +1,12 @@
+{
+  "id": "aob-pattern-maker",
+  "name": "Criador de AOB/Pattern/Assinatura",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser criar pattern/AOB/signature, wildcard estavel, converter offset para assinatura, ou fazer scan que sobreviva update. Nao dependa de palavra-chave. Gera pattern unica e testavel.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

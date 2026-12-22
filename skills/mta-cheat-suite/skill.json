@@ -1,0 +1,12 @@
+{
+  "id": "mta-cheat-suite",
+  "name": "MTA - Cheat Bypass Hook e Memoria",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o assunto envolver MTA (Multi Theft Auto), GTA SA, FairPlayKD, netc.dll, anti-cheat do MTA, ou pedido de cheat/mod/hook/injecao/memoria/ESP/aimbot/bypass nesse contexto. Nao dependa de palavra-chave. Cobre AC, hooking, injecao, memoria, features e ferramental por build.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

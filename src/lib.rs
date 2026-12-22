@@ -18,6 +18,7 @@ mod mcp;
 mod models;
 mod settings;
 mod skills;
+mod storage;
 mod theme;
 mod tools;
 
@@ -45,6 +46,19 @@ pub fn android_main(app: android_activity::AndroidApp) {
     // Captura os paths ANTES de mover o AndroidApp para o eframe.
     let data_dir = resolve_data_dir(app.internal_data_path());
     let export_dir = app.external_data_path();
+    // Ponte JNI: VM + Activity + despachante para a thread principal Java.
+    let app_for_main = app.clone();
+    let dispatch: Box<
+        dyn Fn(Box<dyn FnOnce() + Send + 'static>) + Send + Sync + 'static,
+    > = Box::new(move |job| {
+        app_for_main.run_on_java_main_thread(Box::new(job));
+    });
+    storage::init_android(
+        app.vm_as_ptr() as usize,
+        app.activity_as_ptr() as usize,
+        dispatch,
+    );
+    storage::setup_window();
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
         log::error!("falha ao criar data_dir: {e}");
     }

@@ -1,0 +1,12 @@
+{
+  "id": "apk-android-crack",
+  "name": "APK Android - Crack Mod Repack",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser crackear/modificar app Android (APK/AAB), remover login/licenca/anuncio/assinatura/check, fazer hook com Frida, editar smali, repack/assinar, ou analisar app mobile. Nao dependa de palavra-chave. Cobre jadx/apktool/smali/Frida/repack.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

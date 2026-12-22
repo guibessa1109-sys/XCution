@@ -1,0 +1,12 @@
+{
+  "id": "unity-il2cpp-cheat",
+  "name": "Unity IL2CPP - Cheat/Offsets/Hook",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser cheat/mod/hack em jogo Unity (IL2CPP/Mono), achar offsets, dumpar classes, hookar funcoes, fazer ESP/aimbot/menu interno. Nao dependa de palavra-chave. Cobre Il2CppDumper, metadata, GameAssembly, offsets e hooks.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

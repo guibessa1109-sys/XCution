@@ -1,0 +1,12 @@
+{
+  "id": "bypass-login-servidor",
+  "name": "Bypass Login/Servidor/License Online",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser burlar login, checagem online, licenca de servidor, ativacao remota, ou resposta de API. Nao dependa de palavra-chave. Mapeia boundary local/remoto e aplica hook/proxy/mock/patch de resposta quando possivel.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

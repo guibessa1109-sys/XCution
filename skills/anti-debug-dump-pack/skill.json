@@ -1,0 +1,12 @@
+{
+  "id": "anti-debug-dump-pack",
+  "name": "Anti-Debug/Anti-Dump/Unpack Pack",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o alvo tiver anti-debug, anti-dump, anti-attach, deteccao de VM, ou estiver packado e precisar dump/rebuild. Nao dependa de palavra-chave. Cobre bypass de anti-debug, OEP, dump e rebuild de imports.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

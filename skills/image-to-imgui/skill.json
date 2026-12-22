@@ -1,0 +1,12 @@
+{
+  "id": "image-to-imgui",
+  "name": "Imagem para ImGui - Clonar Interface",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario enviar imagem/screenshot/print de uma interface (menu de cheat, painel, overlay, dashboard, launcher, app) e pedir para clonar, recriar, fazer igual, copiar o visual, ou transformar em ImGui/codigo. Nao dependa de palavra-chave. Faz Image-to-UI: analisa a imagem e gera codigo ImGui (ou framework pedido) reproduzindo layout, cores, componentes e estilo.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

@@ -1,0 +1,12 @@
+{
+  "id": "electron-asar-crack",
+  "name": "Electron/ASAR - Crack de App Desktop",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser crackear app Electron/desktop JS (app.asar), remover licenca/login/trial, patchar bundle JS, mexer em preload/ipc, ou repackar app. Nao dependa de palavra-chave. Cobre ASAR, JS bundle, native addon .node.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

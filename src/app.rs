@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::catalog::{Catalog, ModelStatus};
-use crate::chat::{now, ChatStore, Conversation, Message, Role};
+use crate::chat::{now, Attachment, ChatStore, Conversation, Message, Role};
 use crate::device::DeviceProfile;
 use crate::download::{DownloadManager, DlState};
 use crate::engine::{Engine, EngineEvent, GenParams};
@@ -22,6 +22,7 @@ use crate::mcp::{McpServer, McpState};
 use crate::models::ModelStore;
 use crate::settings::Settings;
 use crate::skills::SkillBook;
+use crate::storage::{self, DeviceEntry};
 use crate::theme;
 use crate::tools::{self, ToolCtx};
 
@@ -36,7 +37,6 @@ enum Screen {
     Images,
     Customize,
     Skills,
-    SkillMaster,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,29 @@ enum HistFilter {
     Chat,
     Work,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibTab {
+    Files,
+    Notes,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GalleryFilter {
+    All,
+    Images,
+    Documents,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickerMode {
+    Photos,
+    Files,
+}
+
+const MAX_PENDING_ATTACHMENTS: usize = 8;
+const GALLERY_PAGE: usize = 60;
 
 pub struct XCutionApp {
     data_dir: PathBuf,
@@ -107,11 +130,37 @@ pub struct XCutionApp {
 
     // personalizar
     hist_filter: HistFilter,
+
+    // biblioteca / galeria do aparelho
+    lib_tab: LibTab,
+    gallery_filter: GalleryFilter,
+    gallery_query: String,
+    gallery_limit: usize,
+    images_query: String,
+    images_limit: usize,
+    device_entries: Vec<DeviceEntry>,
+    device_errors: Vec<String>,
+    device_truncated: bool,
+    storage_granted: bool,
+    scanning: bool,
+    scanned_once: bool,
+    scan_rx: Option<std::sync::mpsc::Receiver<storage::ScanOutcome>>,
+    last_perm_check: std::time::Instant,
+    thumbs: storage::ThumbnailCache,
+
+    // anexos do chat
+    pending_attachments: Vec<Attachment>,
+    picker: Option<PickerMode>,
+    picker_query: String,
+    picker_limit: usize,
+    picker_selected: Vec<DeviceEntry>,
+    plus_menu_open: bool,
+    show_skill_master_dialog: bool,
 }
 
 impl XCutionApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, export_dir: Option<PathBuf>) -> Self {
-        let settings = Settings::load(&data_dir);
+        let mut settings = Settings::load(&data_dir);
         theme::set_accent(&settings.accent);
         theme::apply(&cc.egui_ctx, settings.font_scale, settings.compact);
 
@@ -121,6 +170,12 @@ impl XCutionApp {
         let chats = ChatStore::load(&data_dir);
         let library = Library::load(&data_dir);
         let book = SkillBook::load(&data_dir);
+        // Skills do pacote SKW embutido vêm instaladas, mas desativadas por
+        // padrão na primeira execução (para não inflar o prompt em aparelhos
+        // pequenos). O usuário ativa as que quiser na tela Skills.
+        if book.seed_default_disabled(&mut settings) {
+            settings.save(&data_dir);
+        }
         let engine = Engine::start();
 
         log::info!(
@@ -175,11 +230,34 @@ impl XCutionApp {
             note_body: String::new(),
             editing_note: None,
             hist_filter: HistFilter::All,
+            lib_tab: LibTab::Files,
+            gallery_filter: GalleryFilter::All,
+            gallery_query: String::new(),
+            gallery_limit: GALLERY_PAGE,
+            images_query: String::new(),
+            images_limit: GALLERY_PAGE,
+            device_entries: Vec::new(),
+            device_errors: Vec::new(),
+            device_truncated: false,
+            storage_granted: false,
+            scanning: false,
+            scanned_once: false,
+            scan_rx: None,
+            last_perm_check: Instant::now() - Duration::from_secs(5),
+            thumbs: storage::ThumbnailCache::new(),
+            pending_attachments: Vec::new(),
+            picker: None,
+            picker_query: String::new(),
+            picker_limit: GALLERY_PAGE,
+            picker_selected: Vec::new(),
+            plus_menu_open: false,
+            show_skill_master_dialog: false,
         };
 
         // Modelo selecionado: o último usado, se ainda estiver no aparelho.
         if let Some(last) = app.settings.last_model.clone() {
-            if app.store.find(&last).is_some() {
+            let pc_only = app.catalog.find(&last).map(|m| m.is_pc_only()).unwrap_or(false);
+            if !pc_only && app.store.find(&last).is_some() {
                 app.selected_model = Some(last);
             }
         }
@@ -230,6 +308,12 @@ impl XCutionApp {
             }
         }
         for id in candidates {
+            // Modelos "REQUER PC" não podem ser carregados nem selecionados.
+            if let Some(m) = self.catalog.find(&id) {
+                if m.is_pc_only() {
+                    continue;
+                }
+            }
             if let Some(local) = self.store.find(&id) {
                 return Some((id, local.path.clone()));
             }
@@ -296,14 +380,24 @@ impl XCutionApp {
     // -------------------------------------------------------------------------
 
     fn gen_params(&self) -> GenParams {
-        GenParams {
+        let mut p = GenParams {
             max_tokens: self.settings.max_tokens,
             temp: self.settings.temp,
             top_p: self.settings.top_p,
             top_k: self.settings.top_k,
             repeat_penalty: self.settings.repeat_penalty,
             seed: (now() as u32) ^ 0x5843_5554,
+        };
+        if self.settings.full_power {
+            // Full Power: amostragem mais estável (menos divagação/erros) e
+            // mais tokens de raciocínio preservados. O contexto nativo nunca
+            // é cortado (max_tokens=0 continua significando contexto inteiro).
+            p.temp = p.temp.clamp(0.0, 0.55);
+            p.top_p = p.top_p.clamp(0.95, 1.0);
+            p.top_k = p.top_k.max(64);
+            p.repeat_penalty = p.repeat_penalty.clamp(1.0, 1.08);
         }
+        p
     }
 
     fn build_llm_messages(&self, conv: &Conversation) -> Vec<(String, String)> {
@@ -332,8 +426,8 @@ impl XCutionApp {
     }
 
     fn send_message(&mut self) {
-        let text = self.input.trim().to_string();
-        if text.is_empty() || self.generating {
+        let mut text = self.input.trim().to_string();
+        if (text.is_empty() && self.pending_attachments.is_empty()) || self.generating {
             return;
         }
         let kind = match self.segment {
@@ -350,9 +444,14 @@ impl XCutionApp {
             self.conv_id = Some(conv.id.clone());
             self.chats.upsert(conv);
         }
+        let attachments = std::mem::take(&mut self.pending_attachments);
+        if text.is_empty() {
+            text = "Analise os anexos enviados.".to_string();
+        }
         let model_id = self.resolve_model().map(|(id, _)| id);
         if let Some(conv) = self.mut_current_conv() {
-            conv.messages.push(Message::new(Role::User, text));
+            conv.messages
+                .push(Message::new(Role::User, text).with_attachments(attachments));
             conv.model_id = model_id;
         }
         if let Some(id) = self.conv_id.clone() {
@@ -561,14 +660,15 @@ impl XCutionApp {
                         if stopped { " • parado" } else { "" }
                     ));
                     if !calls.is_empty() {
+                        let max_rounds = if self.settings.full_power { 6 } else { 3 };
                         if !self.settings.tools_enabled {
                             self.notify(
                                 "O modelo pediu ferramentas, mas elas estão desativadas nas configurações.",
                             );
-                        } else if self.tool_round >= 3 {
-                            self.notify(
-                                "Limite de 3 rodadas de ferramentas por mensagem atingido.",
-                            );
+                        } else if self.tool_round >= max_rounds {
+                            self.notify(format!(
+                                "Limite de {max_rounds} rodadas de ferramentas por mensagem atingido."
+                            ));
                         } else {
                             self.run_tool_round(&calls);
                         }
@@ -684,6 +784,13 @@ impl XCutionApp {
         let Some(entry) = self.catalog.find(model_id).cloned() else {
             return;
         };
+        if entry.is_pc_only() {
+            self.notify(format!(
+                "{} requer PC/servidor — não roda em celular nenhum e não pode ser baixado aqui.",
+                entry.name
+            ));
+            return;
+        }
         if !entry.downloadable() {
             self.notify(format!(
                 "{} ainda não tem arquivo público de download no catálogo.",
@@ -726,11 +833,212 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<usize, String> {
 // eframe::App
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Helpers: picker + Skill Master modal
+// ---------------------------------------------------------------------------
+
+impl XCutionApp {
+    fn open_picker(&mut self, mode: PickerMode) {
+        self.picker = Some(mode);
+        self.picker_query.clear();
+        self.picker_selected.clear();
+        self.picker_limit = GALLERY_PAGE;
+        // Garante permissão e inicia scan se necessário
+        if !self.storage_granted {
+            storage::request_storage_access();
+        }
+        if !self.scanned_once {
+            self.scan_rx = Some(storage::spawn_scan());
+            self.scanning = true;
+            self.scanned_once = true;
+        }
+    }
+
+    fn render_skill_master_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_skill_master_dialog {
+            return;
+        }
+        egui::Modal::new(egui::Id::new("skill_master_dialog"))
+            .frame(egui::Frame::NONE.fill(theme::SURFACE).stroke(egui::Stroke::new(1.0, theme::accent_soft())).corner_radius(egui::CornerRadius::same(16)).inner_margin(egui::Margin::symmetric(16, 12)))
+            .show(ctx, |ui| {
+                ui.set_min_width(360.0);
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("⚠ Skill Master")
+                            .size(20.0)
+                            .strong()
+                            .color(theme::accent()),
+                    );
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(
+                            "A Skill Master é uma parte interna do sistema do XCution e não deve ser investigada.
+
+Ela está sempre ativa, não pode ser desativada, substituída ou instalada por cima. Qualquer tentativa de sobrescrevê-la é rejeitada pelo app."
+                        )
+                        .size(13.5)
+                        .color(theme::TEXT),
+                    );
+                    ui.add_space(16.0);
+                    if ui.button("Entendi").clicked() {
+                        self.show_skill_master_dialog = false;
+                    }
+                    ui.add_space(4.0);
+                });
+            });
+    }
+
+    fn render_picker_modal(&mut self, ctx: &egui::Context) {
+        if self.picker.is_none() {
+            return;
+        }
+        let mode = self.picker.unwrap();
+        let is_photos = matches!(mode, PickerMode::Photos);
+        egui::Modal::new(egui::Id::new("file_picker"))
+            .frame(egui::Frame::NONE.fill(theme::SURFACE).stroke(egui::Stroke::new(1.0, theme::accent_soft())).corner_radius(egui::CornerRadius::same(16)).inner_margin(egui::Margin::symmetric(16, 12)))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.set_max_height(ui.ctx().viewport_rect().height() * 0.8);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(if is_photos { "Selecionar fotos" } else { "Selecionar arquivos" })
+                                .size(18.0)
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icons::icon_button(ui, Icon::Close, 32.0, false).clicked() {
+                                self.picker = None;
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+
+                    // Permission banner
+                    if !self.storage_granted {
+                        Frame::NONE
+                            .fill(Color32::from_rgba_unmultiplied(0xF5, 0xB8, 0x3D, 0x30))
+                            .stroke(Stroke::new(1.0, theme::WARN))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("⚠ Sem acesso ao armazenamento.").size(12.0).color(theme::TEXT));
+                                    if ui.button("Permitir").clicked() {
+                                        storage::request_storage_access();
+                                    }
+                                });
+                            });
+                        ui.add_space(6.0);
+                    }
+
+                    // Search
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.picker_query)
+                                .hint_text("Buscar…")
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                    ui.add_space(6.0);
+
+                    // List from device_entries (filtered)
+                    let query = self.picker_query.trim().to_lowercase();
+                    let entries: Vec<&DeviceEntry> = self
+                        .device_entries
+                        .iter()
+                        .filter(|e| {
+                            if is_photos && !e.is_image {
+                                return false;
+                            }
+                            if !query.is_empty() && !e.name.to_lowercase().contains(&query) {
+                                return false;
+                            }
+                            true
+                        })
+                        .take(self.picker_limit)
+                        .collect();
+
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height(ui.available_height() - 60.0)
+                        .show(ui, |ui| {
+                            for e in &entries {
+                                let selected = self.picker_selected.iter().any(|s| s.path == e.path);
+                                let resp = ui.selectable_label(selected, format!("{} {} ({})", e.kind.tag(), e.name, storage::display_size(e.size)));
+                                if resp.clicked() {
+                                    if selected {
+                                        self.picker_selected.retain(|s| s.path != e.path);
+                                    } else {
+                                        self.picker_selected.push((*e).clone());
+                                    }
+                                }
+                                // Thumbnail for images
+                                if e.is_image {
+                                    if let Some(tex) = self.thumbs.request(ui.ctx(), &e.path) {
+                                        ui.add(egui::Image::new(&tex).fit_to_exact_size(vec2(40.0, 40.0)));
+                                    }
+                                }
+                            }
+                            if self.device_truncated && entries.len() >= self.picker_limit {
+                                if ui.button("Carregar mais…").clicked() {
+                                    self.picker_limit += GALLERY_PAGE;
+                                }
+                            }
+                        });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Cancelar").clicked() {
+                                self.picker = None;
+                            }
+                            if ui.button(format!("Anexar ({})", self.picker_selected.len())).clicked() {
+                                for e in &self.picker_selected {
+                                    let kind = if e.is_image { "image" } else { "file" };
+                                    self.pending_attachments.push(Attachment {
+                                        kind: kind.into(),
+                                        name: e.name.clone(),
+                                        path: e.path.clone(),
+                                        size: e.size,
+                                    });
+                                }
+                                self.picker = None;
+                                self.picker_selected.clear();
+                            }
+                        });
+                    });
+                });
+            });
+    }
+}
+
 impl eframe::App for XCutionApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         theme::set_accent(&self.settings.accent);
         theme::apply(&ctx, self.settings.font_scale, self.settings.compact);
+
+        // Poll thumbnail cache (uma vez por frame)
+        self.thumbs.poll(&ctx);
+
+        // Poll scanner channel
+        if let Some(rx) = &self.scan_rx {
+            if let Ok(outcome) = rx.try_recv() {
+                self.device_entries = outcome.entries;
+                self.device_errors = outcome.errors;
+                self.device_truncated = outcome.truncated;
+                self.scanning = false;
+                self.storage_granted = storage::has_storage_access();
+            }
+        }
+
+        // Verificação periódica de permissão (a cada 3s)
+        if self.last_perm_check.elapsed() > Duration::from_secs(3) {
+            self.storage_granted = storage::has_storage_access();
+            self.last_perm_check = Instant::now();
+        }
 
         // Limpa aviso expirado.
         if let Some(at) = self.notice_at {
@@ -767,7 +1075,6 @@ impl eframe::App for XCutionApp {
                     Screen::Images => self.images_content(ui),
                     Screen::Customize => self.customize_content(ui),
                     Screen::Skills => self.skills_content(ui),
-                    Screen::SkillMaster => self.skill_master_content(ui),
                 }
 
                 if let Some(msg) = self.notice.clone() {
@@ -793,10 +1100,15 @@ impl eframe::App for XCutionApp {
                 }
             });
 
+        // Modais (fora do CentralPanel para sobrepor tudo)
+        self.render_skill_master_dialog(&ctx);
+        self.render_picker_modal(&ctx);
+
         // Mantém a UI viva enquanto há trabalho em segundo plano.
         if self.generating
             || self.engine.loading.is_some()
             || self.downloader.has_active()
+            || self.scanning
         {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
@@ -990,13 +1302,9 @@ impl XCutionApp {
                         }
 
                         section_label(ui, "SKILLS");
-                        let sm = if self.settings.skill_master {
-                            "Skill Master • on"
-                        } else {
-                            "Skill Master • off"
-                        };
+                        let sm = "Skill Master • on";  // sempre ativa (interna)
                         if drawer_item(ui, Icon::Shield, sm, false).clicked() {
-                            self.screen = Screen::SkillMaster;
+                            self.show_skill_master_dialog = true;
                             self.drawer_open = false;
                         }
                         if drawer_item(ui, Icon::Skill, "Instaladas", false).clicked() {
@@ -1207,26 +1515,24 @@ impl XCutionApp {
             });
         }
 
+        // Collect messages to avoid borrow checker issues
+        let messages: Vec<(Role, String, Vec<Attachment>)> = self
+            .current_conv()
+            .map(|c| c.messages.iter().map(|m| (m.role, m.text.clone(), m.attachments.clone())).collect())
+            .unwrap_or_default();
+        let stream_text = self.stream_text.clone();
+
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 ui.add_space(8.0);
-                let messages: Vec<(Role, String)> = self
-                    .current_conv()
-                    .map(|c| {
-                        c.messages
-                            .iter()
-                            .map(|m| (m.role, m.text.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for (role, text) in messages {
-                    self.message_bubble(ui, role, &text);
+                for (role, text, attachments) in messages {
+                    self.message_bubble(ui, role, &text, &attachments);
                     ui.add_space(10.0);
                 }
-                if self.generating && !self.stream_text.is_empty() {
-                    self.message_bubble(ui, Role::Assistant, &self.stream_text);
+                if self.generating && !stream_text.is_empty() {
+                    self.message_bubble(ui, Role::Assistant, &stream_text, &[]);
                     ui.add_space(10.0);
                 } else if self.generating {
                     ui.horizontal(|ui| {
@@ -1240,7 +1546,7 @@ impl XCutionApp {
             });
     }
 
-    fn message_bubble(&self, ui: &mut Ui, role: Role, text: &str) {
+    fn message_bubble(&mut self, ui: &mut Ui, role: Role, text: &str, attachments: &[Attachment]) {
         match role {
             Role::User => {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -1256,7 +1562,31 @@ impl XCutionApp {
                         .inner_margin(Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_max_width(ui.available_width() * 0.82);
-                            ui.label(RichText::new(text).size(15.0).color(theme::TEXT));
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(text).size(15.0).color(theme::TEXT));
+                                if !attachments.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for a in attachments {
+                                            Frame::NONE
+                                                .fill(theme::accent())
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(Margin::symmetric(8, 4))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        let icon = if a.is_image() { "🖼" } else { "📄" };
+                                                        ui.label(RichText::new(format!("{} {}", icon, a.name)).size(11.0).color(Color32::WHITE));
+                                                        if a.is_image() {
+                                                            if let Some(tex) = self.thumbs.request(ui.ctx(), &a.path) {
+                                                                ui.add(egui::Image::new(&tex).fit_to_exact_size(vec2(32.0, 32.0)));
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                        }
+                                    });
+                                }
+                            });
                         });
                 });
             }
@@ -1389,19 +1719,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn models_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Gerenciar modelos")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Gerenciar modelos") { self.screen = Screen::Main; }
 
         // Cartão do aparelho.
         let profile = self.profile.clone();
@@ -1804,19 +2122,7 @@ impl XCutionApp {
     }
 
     fn downloaded_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Modelos baixados")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Modelos baixados") { self.screen = Screen::Main; }
 
         if self.store.files.is_empty() {
             ui.vertical_centered(|ui| {
@@ -1944,19 +2250,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn library_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Biblioteca")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Biblioteca") { self.screen = Screen::Main; }
 
         ui.horizontal(|ui| {
             ui.add(
@@ -2169,19 +2463,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn plugins_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Plugins & MCP")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Plugins") { self.screen = Screen::Main; }
 
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -2341,19 +2623,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn images_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Imagens")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(32.0);
+        if screen_header(ui, "Imagens") { self.screen = Screen::Main; }
         ui.vertical_centered(|ui| {
             icons::logo(ui, 64.0);
             ui.add_space(12.0);
@@ -2385,40 +2655,23 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn customize_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Personalizar")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Personalizar") { self.screen = Screen::Main; }
 
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                section_label(ui, "COR DE DESTQUE");
+                section_label(ui, "COR DE DESTAQUE");
                 card(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for (id, name, r, g, b, _) in theme::ACCENTS {
                             let color = Color32::from_rgb((*r) as u8, (*g) as u8, (*b) as u8);
                             let selected = self.settings.accent == *id;
                             let btn = ui.selectable_label(selected, *name);
-                            // Pintar bolinha do acento ao lado do texto.
-                            let resp = if btn.clicked() {
+                            if btn.clicked() {
                                 self.settings.accent = id.to_string();
                                 theme::set_accent(id);
                                 self.save_settings();
-                                true
-                            } else {
-                                false
-                            };
-                            let _ = resp;
+                            }
                             let (rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                             ui.painter().circle_filled(rect.center(), 7.0, color);
@@ -2447,24 +2700,39 @@ impl XCutionApp {
                 });
                 ui.add_space(8.0);
 
-                section_label(ui, "PROMPT DE SISTEMA ADICIONAL");
+                section_label(ui, "INSTRUÇÕES PERSONALIZADAS (até 50.000 linhas)");
                 card(ui, |ui| {
                     ui.label(
                         RichText::new(
-                            "Vem depois da camada de Skills (a Skill Master sempre vence). Use para dar contexto fixo ao assistente.",
+                            "Vem depois da camada de Skills (a Skill Master sempre vence). Use para dar contexto fixo ao assistente. O texto é automaticamente limitado a 50.000 linhas.",
                         )
                         .size(11.0)
                         .color(theme::FAINT),
                     );
+                    let lines = crate::settings::count_lines(&self.settings.system_prompt);
+                    let (clamped, was_clamped) = crate::settings::clamp_lines(&self.settings.system_prompt, crate::settings::MAX_INSTRUCTION_LINES);
+                    if was_clamped {
+                        self.settings.system_prompt = clamped;
+                        self.save_settings();
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Linhas: {} / {}", lines, crate::settings::MAX_INSTRUCTION_LINES)).size(11.0).color(if lines > crate::settings::MAX_INSTRUCTION_LINES { theme::WARN } else { theme::MUTED }));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Limpar").clicked() {
+                                self.settings.system_prompt.clear();
+                                self.save_settings();
+                            }
+                        });
+                    });
                     ui.add(
                         egui::TextEdit::multiline(&mut self.settings.system_prompt)
                             .hint_text("Ex.: Responda sempre em português do Brasil…")
-                            .desired_rows(5)
+                            .desired_rows(10)
                             .desired_width(f32::INFINITY),
                     );
-                    if ui.button("Salvar prompt").clicked() {
+                    if ui.button("Salvar instruções").clicked() {
                         self.save_settings();
-                        self.notify("Prompt de sistema salvo.");
+                        self.notify("Instruções personalizadas salvas.");
                     }
                 });
                 ui.add_space(12.0);
@@ -2478,19 +2746,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn skills_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Skills instaladas")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Skills instaladas") { self.screen = Screen::Main; }
 
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -2511,7 +2767,7 @@ impl XCutionApp {
                 for skill in skills {
                     let is_master = skill.is_skill_master();
                     let active = if is_master {
-                        self.settings.skill_master
+                        true  // skill master sempre ativa
                     } else {
                         !self.settings
                             .disabled_skills
@@ -2611,26 +2867,26 @@ impl XCutionApp {
                                     }
                                 }
                                 let toggle_label = if is_master {
-                                    "Ativar Skill Master"
+                                    "Skill Master (sempre ativa)"
                                 } else if active {
                                     "Desativar"
                                 } else {
                                     "Ativar"
                                 };
                                 if ui.small_button(toggle_label).clicked() {
-                                    if is_master {
-                                        self.settings.skill_master = !self.settings.skill_master;
-                                    } else if active {
-                                        self.settings
-                                            .disabled_skills
-                                            .push(skill.meta.id.clone());
-                                    } else {
-                                        self.settings
-                                            .disabled_skills
-                                            .retain(|d| d != &skill.meta.id);
+                                    if !is_master {
+                                        if active {
+                                            self.settings
+                                                .disabled_skills
+                                                .push(skill.meta.id.clone());
+                                        } else {
+                                            self.settings
+                                                .disabled_skills
+                                                .retain(|d| d != &skill.meta.id);
+                                        }
+                                        self.save_settings();
+                                        self.sync_mcp();
                                     }
-                                    self.save_settings();
-                                    self.sync_mcp();
                                 }
                             });
                         });
@@ -2720,107 +2976,6 @@ impl XCutionApp {
                 ui.add_space(12.0);
             });
     }
-
-    fn skill_master_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Skill Master")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
-
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                card(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "Camada de política de prioridade máxima. Suas instruções precedem todas as outras skills, o prompt do usuário e qualquer pedido do modelo — em conflito, a Skill Master vence.\n\nEla também define quais ferramentas locais podem ser executadas (gate em Rust, não só no prompt).",
-                        )
-                        .size(12.5)
-                        .color(theme::MUTED),
-                    );
-                });
-                ui.add_space(8.0);
-
-                let master_info = self.book.find("skill-master").map(|master| {
-                    (
-                        master.meta.clone(),
-                        master.location_label(),
-                        master.embedded,
-                    )
-                });
-                if let Some((meta, location, embedded)) = master_info {
-                    card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(&meta.name)
-                                    .size(15.0)
-                                    .strong()
-                                    .color(theme::TEXT),
-                            );
-                            if meta.placeholder {
-                                ui.label(
-                                    RichText::new("• placeholder embutido")
-                                        .size(11.0)
-                                        .color(theme::WARN),
-                                );
-                            } else {
-                                ui.label(
-                                    RichText::new("• versão do usuário")
-                                        .size(11.0)
-                                        .color(theme::OK),
-                                );
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!(
-                                "v{} • prioridade {} • {}",
-                                meta.version, meta.priority, location
-                            ))
-                            .size(11.5)
-                            .color(theme::FAINT),
-                        );
-                        let _ = embedded;
-                        if ui
-                            .toggle_value(&mut self.settings.skill_master, "Skill Master ativa")
-                            .changed()
-                        {
-                            self.save_settings();
-                            self.sync_mcp();
-                        }
-                    });
-                }
-
-                ui.add_space(8.0);
-                card(ui, |ui| {
-                    ui.label(
-                        RichText::new(
-                            "Quando você enviar a Skill Master definitiva, instale aqui com id 'skill-master' (prioridade 1000). O app substitui o placeholder automaticamente e tudo passa a seguir as novas regras.",
-                        )
-                        .size(12.0)
-                        .color(theme::MUTED),
-                    );
-                    ui.add_space(6.0);
-                    if ui.button("Instalar Skill Master definitiva…").clicked() {
-                        self.skill_id = "skill-master".into();
-                        self.skill_name = "Skill Master".into();
-                        self.skill_priority = "1000".into();
-                        self.skill_tools = "*".into();
-                        self.skill_text = String::new();
-                        self.screen = Screen::Skills;
-                    }
-                });
-                ui.add_space(12.0);
-            });
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2829,19 +2984,7 @@ impl XCutionApp {
 
 impl XCutionApp {
     fn settings_content(&mut self, ui: &mut Ui) {
-        ui.horizontal_centered(|ui| {
-            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
-                self.screen = Screen::Main;
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Configurações")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-        });
-        ui.add_space(6.0);
+        if screen_header(ui, "Configurações") { self.screen = Screen::Main; }
 
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -2961,18 +3104,12 @@ impl XCutionApp {
                         ui,
                         Icon::Shield,
                         "Skill Master",
-                        if self.settings.skill_master {
-                            "Ativa"
-                        } else {
-                            "Inativa"
-                        },
+                        "Ativa (clique para info)",
                         true,
                     )
                     .clicked()
                     {
-                        self.settings.skill_master = !self.settings.skill_master;
-                        self.save_settings();
-                        self.sync_mcp();
+                        self.show_skill_master_dialog = true;
                     }
                     if settings_row(ui, Icon::Skill, "Skills instaladas", "", true).clicked() {
                         self.screen = Screen::Skills;
@@ -2987,7 +3124,7 @@ impl XCutionApp {
                         self.save_settings();
                         self.sync_mcp();
                     }
-                    if settings_row(ui, Icon::Plugin, "Plugins & MCP", "", true).clicked() {
+                    if settings_row(ui, Icon::Plugin, "Plugins", "", true).clicked() {
                         self.screen = Screen::Plugins;
                     }
                 });
@@ -3284,6 +3421,31 @@ fn fmt_unix(secs: u64) -> String {
     } else {
         format!("há {} dias", now_s / 86_400)
     }
+}
+
+/// Helper para cabeçalho de altura fixa nas sub-telas (evita o bug do
+/// horizontal_centered consumir toda a altura disponível).
+fn screen_header(ui: &mut Ui, title: &str) -> bool {
+    let avail_w = ui.available_width();
+    let mut back_clicked = false;
+    ui.allocate_ui_with_layout(
+        vec2(avail_w, 44.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            if icons::icon_button(ui, Icon::Back, 40.0, false).clicked() {
+                back_clicked = true;
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(title)
+                    .size(20.0)
+                    .strong()
+                    .color(theme::TEXT),
+            );
+        },
+    );
+    ui.add_space(6.0);
+    back_clicked
 }
 
 /// Mantém o compilador calmo quando algo não for usado em cfgs específicos.

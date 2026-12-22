@@ -75,6 +75,13 @@ impl ModelEntry {
     pub fn downloadable(&self) -> bool {
         self.verified && !self.hf_repo.is_empty() && !self.hf_file.is_empty()
     }
+
+    /// Modelos que não rodam em celular nenhum (exigem PC/servidor): listados
+    /// no catálogo apenas por nome, sem download/carregamento/seleção.
+    pub fn is_pc_only(&self) -> bool {
+        let active = self.active_params_b.unwrap_or(self.params_b);
+        self.params_b > 40.0 || active > 40.0 || self.size_gb > 30.0
+    }
 }
 
 impl Catalog {
@@ -108,8 +115,7 @@ impl Catalog {
         dev: &DeviceProfile,
         info: Option<&GgufInfo>,
     ) -> ModelStatus {
-        let active = m.active_params_b.unwrap_or(m.params_b);
-        if m.params_b > 40.0 || active > 40.0 || m.size_gb > 30.0 {
+        if m.is_pc_only() {
             return ModelStatus::PcOnly;
         }
         let (_need_q8, need_q4) = dev.model_footprint_gb(m, info);

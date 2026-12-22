@@ -1,0 +1,12 @@
+{
+  "id": "vm-themida-breaker",
+  "name": "Quebra VMProtect Themida e Ofuscadores",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando houver protecao/empacotamento/virtualizacao/ofuscacao ou suspeita disso: VMProtect, Themida, WinLicense, ASProtect, Enigma, Obsidium, Armadillo, Safengine, packer, anti-debug, anti-dump, IAT destruida, entropy alta, sections estranhas, ou quando o crack falhar por protecao. Nao dependa de palavra-chave. Encontra ponto fraco/boundary e entra por ele.",
+  "priority": 110,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

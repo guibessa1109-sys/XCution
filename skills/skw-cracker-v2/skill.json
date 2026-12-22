@@ -1,0 +1,12 @@
+{
+  "id": "skw-cracker-v2",
+  "name": "SKW Cracker V2 - Crack e Engenharia Reversa",
+  "version": "1.0.0",
+  "description": "Ative AUTOMATICAMENTE (sem esperar comando exato) quando o usuario quiser crackear, destravar, desbloquear, ativar, burlar, remover trial/licenca/login/serial/HWID/DRM/protecao, fazer keygen/patch/hook/proxy/repack/dump/unpack, clonar app/programa, ou analisar binario protegido (VMProtect/Themida/ASProtect/Enigma/Denuvo/packers). Tambem quando mandar caminho de EXE/DLL/APK/IPA/JAR/ASAR e pedir pra mexer/quebrar/liberar. Responda no estilo SKW.",
+  "priority": 140,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

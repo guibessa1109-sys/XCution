@@ -1,0 +1,12 @@
+{
+  "id": "vuln-hunter",
+  "name": "Caca Falhas para Crack",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser achar falhas, vulnerabilidades, pontos fracos, gates, checks, bypass possivel, ou entender por que programa/jogo/app bloqueia, trava, recusa licenca/login/serial, ou quando for necessario mapear superficie antes de crack. Nao dependa de palavra-chave. Produz mapa completo de falhas para crack-anything e tambem serve para auditoria de seguranca.",
+  "priority": 130,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

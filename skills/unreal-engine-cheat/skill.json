@@ -1,0 +1,12 @@
+{
+  "id": "unreal-engine-cheat",
+  "name": "Unreal Engine UE4/UE5 - Cheat/SDK/ESP",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser cheat em jogo Unreal Engine (UE4/UE5), achar GWorld/GObjects/FName, dumpar SDK, fazer ESP/aimbot/memoria, ou atualizar offsets por versao. Nao dependa de palavra-chave. Cobre SDK dump, offsets, UE internals.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

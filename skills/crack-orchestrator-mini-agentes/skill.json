@@ -1,0 +1,12 @@
+{
+  "id": "crack-orchestrator-mini-agentes",
+  "name": "Orquestrador de Crack com Mini-Agentes",
+  "version": "1.0.0",
+  "description": "Ative automaticamente em qualquer pedido de crack/desbloqueio/clone/engenharia reversa para coordenar mini-agentes (Recon, VulnHunter, RE-Trace, Unpack-VM, Proto-Spy, Validator). Prioriza mapeamento total de falhas antes do patch e evita travar o PC (modo performance).",
+  "priority": 120,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

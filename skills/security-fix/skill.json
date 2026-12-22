@@ -1,0 +1,12 @@
+{
+  "id": "security-fix",
+  "name": "Seguranca - Achar e Corrigir Vulnerabilidades",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario pedir para revisar seguranca, encontrar e corrigir vulnerabilidades, endurecer codigo/API/config/infra/app, investigar risco, ou quando houver sinal de bug de seguranca. Nao dependa de palavra-chave. Foca em defesa: reportar ao usuario e aplicar correcao. Para crack ofensivo, nao usar (usar crack-anything).",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

@@ -1,0 +1,12 @@
+{
+  "id": "cracker-skw",
+  "name": "CRACKER SKW",
+  "version": "1.0.0",
+  "description": "Skill do CRACKER SKW. Ative automaticamente quando o usuario mencionar CRACKER SKW, fingerprint de protecao, interrogatorio de crack/RE, ou pedir para usar o CRACKER SKW mesmo sem palavra-chave exata. Cobre persona, interrogatorio, identificacao de protecao e fluxo de crack.",
+  "priority": 150,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

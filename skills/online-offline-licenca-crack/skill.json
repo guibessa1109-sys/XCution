@@ -1,0 +1,12 @@
+{
+  "id": "online-offline-licenca-crack",
+  "name": "Crack de Licenca Online/Offline",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando houver trial, licenca, login, serial, HWID, ativacao online/offline, DRM, servidor de validacao, token, ou recurso bloqueado por assinatura. Mapeia local-vs-remoto e aplica rota de bypass/crack com evidencia.",
+  "priority": 105,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}

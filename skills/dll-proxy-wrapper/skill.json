@@ -1,0 +1,12 @@
+{
+  "id": "dll-proxy-wrapper",
+  "name": "Proxy DLL / Wrapper para Hook",
+  "version": "1.0.0",
+  "description": "Ative automaticamente quando o usuario quiser criar proxy DLL, wrapper DLL, DLL hijack para crack/hook, interceptar chamadas de DLL de licenca/login, ou encaminhar exports originais. Nao dependa de palavra-chave. Cobre export forwarding, proxy, hook por DLL.",
+  "priority": 100,
+  "always_apply": false,
+  "tools_allow": null,
+  "instructions": "INSTRUCTIONS.md",
+  "placeholder": false,
+  "bundled": true
+}
