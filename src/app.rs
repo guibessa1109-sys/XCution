@@ -3161,7 +3161,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.4.0", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.0", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,

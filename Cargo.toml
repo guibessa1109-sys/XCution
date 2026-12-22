@@ -1,6 +1,6 @@
 [package]
 name = "xcution"
-version = "0.4.0"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.85"
 description = "XCution — workspace de IA local-first, Rust puro, sem contas, sem API keys, sem backend."
