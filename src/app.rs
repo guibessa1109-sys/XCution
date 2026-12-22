@@ -726,22 +726,26 @@ impl XCutionApp {
             ));
             
             // Auto-selecionar o primeiro modelo mais leve baixado se nenhum estiver selecionado
+            // Clone data first to avoid borrow checker issues
+            let auto_model = {
+                let store_files = self.store.files.clone();
+                let catalog = self.catalog.clone();
+                store_files.into_iter().find(|f| {
+                    catalog.find(&f.model_id).map(|m| !m.is_pc_only()).unwrap_or(false)
+                })
+            };
+            
             if self.selected_model.is_none() && self.engine.loaded.is_none() && self.engine.loading.is_none() {
-                if let Some(first) = self.store.files.first() {
-                    // Verificar se não é PcOnly
-                    if let Some(m) = self.catalog.find(&first.model_id) {
-                        if !m.is_pc_only() {
-                            self.selected_model = Some(first.model_id.clone());
-                            self.settings.last_model = Some(first.model_id.clone());
-                            self.save_settings();
-                            self.notify(format!("Modelo {} selecionado automaticamente.", first.model_id));
-                            
-                            // Carregar automaticamente
-                            let threads = self.thread_count() as i32;
-                            let kv = self.settings.kv_pref.clone();
-                            self.engine.load(&first.model_id, first.path.clone(), threads, &kv);
-                        }
-                    }
+                if let Some(first) = auto_model {
+                    self.selected_model = Some(first.model_id.clone());
+                    self.settings.last_model = Some(first.model_id.clone());
+                    self.save_settings();
+                    self.notify(format!("Modelo {} selecionado automaticamente.", first.model_id));
+                    
+                    // Carregar automaticamente
+                    let threads = self.thread_count() as i32;
+                    let kv = self.settings.kv_pref.clone();
+                    self.engine.load(&first.model_id, first.path.clone(), threads, &kv);
                 }
             }
         }
