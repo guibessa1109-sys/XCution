@@ -5,7 +5,7 @@
 //! sem alocar. Usado ao importar/baixar um modelo e ao escanear `models/`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use ahash::AHashMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -131,7 +131,7 @@ pub fn parse_header(path: &Path) -> Result<GgufInfo, String> {
     };
 
     // Valores inteiros candidatos por sufixo (prefixados pela arquitetura).
-    let mut ints: HashMap<String, u64> = HashMap::new();
+    let mut ints: AHashMap<String, u64> = HashMap::new();
     let mut arch = String::new();
     let mut name = String::new();
 

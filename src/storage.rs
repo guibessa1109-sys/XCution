@@ -11,11 +11,16 @@ use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use jni::objects::{JObject, JValue};
 use jni::{jni_sig, jni_str, Env, JavaVM};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
+use ahash::{AHashMap, AHashSet, RandomState};
+use rayon::prelude::*;
+use smallvec::SmallVec;
 
 pub const APP_PACKAGE: &str = "com.xcution.app";
 pub const DEVICE_ROOT: &str = "/storage/emulated/0";
@@ -380,6 +385,99 @@ pub fn setup_window() {
         {
             clear_exception(env);
         }
+
+        // Immersive mode: hide status bar and navigation bar (API 19+)
+        // SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x1000
+        // SYSTEM_UI_FLAG_HIDE_NAVIGATION = 0x2
+        // SYSTEM_UI_FLAG_FULLSCREEN = 0x4
+        // SYSTEM_UI_FLAG_LAYOUT_STABLE = 0x100
+        // SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION = 0x200
+        // SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN = 0x400
+        let decor_view = match env.call_method(
+            &window,
+            jni_str!("getDecorView"),
+            jni_sig!("()Landroid/view/View;"),
+            &[],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(dv) => dv,
+                Err(e) => {
+                    clear_exception(env);
+                    log::warn!("getDecorView falhou: {e:?}");
+                    return;
+                }
+            },
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("getDecorView falhou: {e:?}");
+                return;
+            }
+        };
+        let flags = 0x1000 | 0x2 | 0x4 | 0x100 | 0x200 | 0x400; // IMMERSIVE_STICKY | HIDE_NAV | FULLSCREEN | LAYOUT_STABLE | LAYOUT_HIDE_NAV | LAYOUT_FULLSCREEN
+        if env
+            .call_method(
+                &decor_view,
+                jni_str!("setSystemUiVisibility"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(flags)],
+            )
+            .is_err()
+        {
+            clear_exception(env);
+        }
+
+        // Also set window flags for immersive (API 19+)
+        // FLAG_LAYOUT_NO_LIMITS = 0x20000000
+        // FLAG_TRANSLUCENT_NAVIGATION = 0x4000000
+        // FLAG_TRANSLUCENT_STATUS = 0x40000000
+        let layout_no_limits = 0x20000000;
+        if env
+            .call_method(
+                &window,
+                jni_str!("addFlags"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(layout_no_limits)],
+            )
+            .is_err()
+        {
+            clear_exception(env);
+        }
+
+        // For API 30+, also use WindowInsetsController
+        if sdk >= 30 {
+            let insets_controller = match env.call_method(
+                &window,
+                jni_str!("getInsetsController"),
+                jni_sig!("()Landroid/view/WindowInsetsController;"),
+                &[],
+            ) {
+                Ok(v) => match v.l() {
+                    Ok(ic) => ic,
+                    Err(_) => {
+                        clear_exception(env);
+                        return;
+                    }
+                },
+                Err(_) => {
+                    clear_exception(env);
+                    return;
+                }
+            };
+            // Hide system bars
+            let _ = env.call_method(
+                &insets_controller,
+                jni_str!("hide"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(0x3)], // Type.statusBars() | Type.navigationBars() = 1 | 2 = 3
+            );
+            // Set behavior to show bars on swipe
+            let _ = env.call_method(
+                &insets_controller,
+                jni_str!("setSystemBarsBehavior"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(1)], // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            );
+        }
     });
 }
 
@@ -516,7 +614,7 @@ impl DeviceEntry {
 #[derive(Clone, Debug, Default)]
 pub struct ScanOutcome {
     pub entries: Vec<DeviceEntry>,
-    pub errors: Vec<String>,
+    pub errors: SmallVec<[String; 4]>,
     pub truncated: bool,
 }
 
@@ -535,87 +633,105 @@ fn scan_blocking() -> ScanOutcome {
             .push(format!("Sem acesso a {}: {e}", root.display()));
         return outcome;
     }
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root, 0)];
-    let mut out: Vec<DeviceEntry> = Vec::new();
-    'outer: while let Some((dir, depth)) = stack.pop() {
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(r) => r,
-            Err(e) => {
-                if outcome.errors.len() < 6 && depth <= 1 {
-                    outcome
-                        .errors
-                        .push(format!("{}: {e}", dir.display()));
-                }
-                continue;
-            }
-        };
-        for ent in rd.flatten() {
-            if out.len() >= MAX_SCAN_ENTRIES {
-                outcome.truncated = true;
-                break 'outer;
-            }
-            let name = ent.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let ft = match ent.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if ft.is_symlink() {
-                continue;
-            }
-            let path = ent.path();
-            if ft.is_dir() {
-                if depth >= MAX_SCAN_DEPTH {
+    
+    // Collect all directories to scan first (breadth-first to respect depth)
+    let mut dirs_to_scan: Vec<(PathBuf, usize)> = vec![(root, 0)];
+    let mut all_dirs: Vec<(PathBuf, usize)> = Vec::new();
+    
+    while let Some((dir, depth)) = dirs_to_scan.pop() {
+        if depth > MAX_SCAN_DEPTH {
+            continue;
+        }
+        all_dirs.push((dir.clone(), depth));
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for ent in rd.flatten() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
                     continue;
                 }
-                let lower = name.to_ascii_lowercase();
-                if depth == 0 && lower == "android" {
-                    // Nunca entra em Android/data ou Android/obb; Android/media
-                    // contém mídia de apps (ex.: WhatsApp) e é permitido.
-                    let media = path.join("media");
-                    if media.is_dir() {
-                        stack.push((media, depth + 1));
+                if let Ok(ft) = ent.file_type() {
+                    if ft.is_dir() && !ft.is_symlink() {
+                        let lower = name.to_ascii_lowercase();
+                        if depth == 0 && lower == "android" {
+                            let media = ent.path().join("media");
+                            if media.is_dir() {
+                                dirs_to_scan.push((media, depth + 1));
+                            }
+                            continue;
+                        }
+                        if lower == "lost.dir" {
+                            continue;
+                        }
+                        dirs_to_scan.push((ent.path(), depth + 1));
                     }
-                    continue;
                 }
-                if lower == "lost.dir" {
-                    continue;
-                }
-                stack.push((path, depth + 1));
-            } else if ft.is_file() {
-                let md = match ent.metadata() {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-                let size = md.len();
-                if size == 0 {
-                    continue;
-                }
-                let mtime = md
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let kind = classify(&name, false);
-                out.push(DeviceEntry {
-                    path: path.to_string_lossy().to_string(),
-                    name,
-                    size,
-                    mtime,
-                    is_image: kind == FileKind::Image,
-                    kind,
-                });
             }
         }
     }
+    
+    // Parallel scan of all directories
+    let all_entries: Vec<DeviceEntry> = all_dirs
+        .into_par_iter()
+        .flat_map(|(dir, depth)| {
+            let mut local_entries = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for ent in rd.flatten() {
+                    if local_entries.len() >= MAX_SCAN_ENTRIES {
+                        break;
+                    }
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let ft = match ent.file_type() {
+                        Ok(t) => t,
+                        Err(_) => continue,
+                    };
+                    if ft.is_symlink() || ft.is_dir() {
+                        continue;
+                    }
+                    let path = ent.path();
+                    let md = match ent.metadata() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    let size = md.len();
+                    if size == 0 {
+                        continue;
+                    }
+                    let mtime = md
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let kind = classify(&name, false);
+                    local_entries.push(DeviceEntry {
+                        path: path.to_string_lossy().to_string(),
+                        name,
+                        size,
+                        mtime,
+                        is_image: kind == FileKind::Image,
+                        kind,
+                    });
+                }
+            }
+            local_entries
+        })
+        .collect();
+    
+    // Sort by mtime desc
+    let mut out = all_entries;
     out.sort_by(|a, b| {
         b.mtime
             .cmp(&a.mtime)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
+    
+    if out.len() > MAX_SCAN_ENTRIES {
+        out.truncate(MAX_SCAN_ENTRIES);
+        outcome.truncated = true;
+    }
     outcome.entries = out;
     outcome
 }
@@ -703,10 +819,10 @@ fn decode_thumb(path: &str) -> Result<ColorImage, String> {
 }
 
 pub struct ThumbnailCache {
-    textures: HashMap<String, TextureHandle>,
+    textures: AHashMap<String, TextureHandle>,
     order: VecDeque<String>,
-    failed: HashSet<String>,
-    pending: Arc<Mutex<HashSet<String>>>,
+    failed: AHashSet<String>,
+    pending: Arc<Mutex<AHashSet<String>>>,
     tx: Option<std::sync::mpsc::SyncSender<String>>,
     rx: std::sync::mpsc::Receiver<(String, Result<ColorImage, String>)>,
     last_poll: Instant,
@@ -714,7 +830,7 @@ pub struct ThumbnailCache {
 
 impl ThumbnailCache {
     pub fn new() -> Self {
-        let pending: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let pending: Arc<Mutex<AHashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let (tx, req_rx) = std::sync::mpsc::sync_channel::<String>(32);
         let (res_tx, rx) = std::sync::mpsc::channel::<(String, Result<ColorImage, String>)>();
         let pending_worker = pending.clone();

@@ -20,7 +20,7 @@ Workspace de IA **100% local** para Android: Rust puro na UI, llama.cpp como mot
 | 3 | Skills / Skill Master (gate em Rust) / ferramentas nativas / servidor MCP local | ✅ |
 | 4 | Catálogo verificado + testes + APK no CI | ✅ APK release assinado no CI |
 | 5 | **Correções UI/UX v0.9** — layout chat, Skill Master dialog, sub-telas fixas, biblioteca/galeria do aparelho, anexos, Full Power, SKW skills pack | ✅ |
-| 6 | **Correções v0.9.1** — layout chat definitivo (botão enviar sempre visível), remoção settings de amostragem, fix crash pós-download modelo | ✅ |
+| 6 | **Correções v0.9.2** — layout chat definitivo (botão enviar sempre visível), remoção settings de amostragem, fix crash pós-download modelo | ✅ |
 
 ## APK
 
@@ -34,7 +34,7 @@ O APK é compilado automaticamente pelo GitHub Actions a cada push na `main`:
 
 Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (permitir instalar de fontes desconhecidas). Detalhes em `docs/BUILD.md`.
 
-## O que o app faz (v0.9.1)
+## O que o app faz (v0.9.2)
 
 - **Chat local**: streaming de tokens, parar, regenerar, copiar, histórico persistente em JSON.
 - **Trabalhos**: conversas de longo prazo com o mesmo motor, separadas do chat.
@@ -45,6 +45,10 @@ Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (per
 - **MCP local**: servidor JSON-RPC 2.0 em `127.0.0.1:7827` (opcional) expõe as mesmas ferramentas + `xcution.chat.complete`.
 - **Biblioteca**: notas + arquivos de texto indexados localmente, com busca full-text.
 - **Privacidade**: nada sai do aparelho exceto o download do GGUF. Sem conta, sem API key, sem telemetria.
+- **Modo imersivo**: barras de status/navegação ocultas (swipe para mostrar), foco total no chat.
+- **Botão enviar estilo Gemini**: circular, com elevação, cor dinâmica (accent/stop), hover/press feedback.
+- **MCPs no drawer**: configuração direta de servidores MCP locais.
+- **Performance extrema**: ahash (hashing 2-3x mais rápido), rayon (scan paralelo), smallvec (alocações pequenas sem heap), parking_lot (mutex mais rápido), release opt-level=3 + LTO fat.
 
 ## Estrutura
 

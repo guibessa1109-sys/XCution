@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use ahash::AHashMap;
+use parking_lot::Mutex as ParkingMutex;
+use rayon::prelude::*;
 
 use crate::catalog::{Catalog, ModelStatus};
 use crate::chat::{now, Attachment, ChatStore, Conversation, Message, Role};
@@ -236,7 +239,7 @@ impl XCutionApp {
             gallery_limit: GALLERY_PAGE,
             images_query: String::new(),
             images_limit: GALLERY_PAGE,
-            device_entries: Vec::new(),
+            device_entries: Vec::with_capacity(GALLERY_PAGE * 2),
             device_errors: Vec::new(),
             device_truncated: false,
             storage_granted: false,
@@ -245,11 +248,12 @@ impl XCutionApp {
             scan_rx: None,
             last_perm_check: Instant::now() - Duration::from_secs(5),
             thumbs: storage::ThumbnailCache::new(),
-            pending_attachments: Vec::new(),
+            pending_attachments: Vec::with_capacity(MAX_PENDING_ATTACHMENTS),
             picker: None,
             picker_query: String::new(),
             picker_limit: GALLERY_PAGE,
-            picker_selected: Vec::new(),
+            picker_selected: Vec::with_capacity(GALLERY_PAGE),
+            ui_string_buffer: String::with_capacity(1024),
             plus_menu_open: false,
             show_skill_master_dialog: false,
         };
@@ -401,7 +405,7 @@ impl XCutionApp {
     }
 
     fn build_llm_messages(&self, conv: &Conversation) -> Vec<(String, String)> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(conv.messages.len() + 1);
         let tool_docs = if self.settings.tools_enabled {
             Some(tools::tool_docs(&self.policy()))
         } else {
@@ -1145,6 +1149,7 @@ impl XCutionApp {
                             self.screen = Screen::Models;
                         }
                         if icons::icon_button(ui, Icon::Gear, 36.0, false).clicked() {
+                            self.drawer_open = false;  // Close drawer first
                             self.screen = Screen::Settings;
                         }
                     });
@@ -1202,7 +1207,7 @@ impl XCutionApp {
                     .show(ui, |ui| {
                         // Layout: + | input (flex) | [Full Power badge] | send/stop
                         // Reserve space for send/stop button (40px + margin)
-                        let send_stop_width = 52.0;
+                        let send_stop_width = 60.0;  // 48px button + margin
                         ui.horizontal(|ui| {
                             // Botão "+" abre menu flutuante
                             if icons::icon_button(ui, Icon::Plus, 36.0, false).clicked() {
@@ -1248,19 +1253,52 @@ impl XCutionApp {
                                 );
                             }
 
-                            // Botão Enviar/Parar (sempre visível à direita, largura fixa)
+                            // Botão Enviar/Parar (Gemini-style: circular, accent background, always visible)
+                            let btn_size = 48.0;
                             let (btn_rect, btn_resp) = ui.allocate_exact_size(
-                                vec2(send_stop_width, 40.0),
+                                vec2(btn_size, btn_size),
                                 Sense::click(),
                             );
-                            if self.generating {
-                                icons::draw_icon(ui.painter(), btn_rect, Icon::Stop, theme::accent());
-                                if btn_resp.clicked() {
-                                    stop = true;
-                                }
+                            let is_hovered = btn_resp.hovered();
+                            let is_pressed = btn_resp.is_pointer_button_down_on();
+                            
+                            // Background circle with accent color
+                            let bg_color = if self.generating {
+                                theme::WARN  // Orange/red for stop
+                            } else if is_pressed {
+                                theme::accent_dark()
+                            } else if is_hovered {
+                                theme::accent_light()
                             } else {
-                                icons::draw_icon(ui.painter(), btn_rect, Icon::Send, theme::accent());
-                                if btn_resp.clicked() {
+                                theme::accent()
+                            };
+                            
+                            ui.painter().circle_filled(
+                                btn_rect.center(),
+                                btn_size * 0.5,
+                                bg_color,
+                            );
+                            
+                            // Subtle shadow/elevation
+                            ui.painter().circle_stroke(
+                                btn_rect.center(),
+                                btn_size * 0.5,
+                                Stroke::new(1.5, Color32::from_black_alpha(60)),
+                            );
+                            
+                            // Icon
+                            let icon = if self.generating { Icon::Stop } else { Icon::Send };
+                            icons::draw_icon(
+                                ui.painter(), 
+                                btn_rect, 
+                                icon, 
+                                Color32::WHITE
+                            );
+                            
+                            if btn_resp.clicked() {
+                                if self.generating {
+                                    stop = true;
+                                } else {
                                     send = true;
                                 }
                             }
@@ -1401,6 +1439,10 @@ impl XCutionApp {
                         }
                         if drawer_item(ui, Icon::Palette, "Personalizar", false).clicked() {
                             self.screen = Screen::Customize;
+                            self.drawer_open = false;
+                        }
+                        if drawer_item(ui, Icon::Plugin, "MCPs", false).clicked() {
+                            self.screen = Screen::Plugins;
                             self.drawer_open = false;
                         }
 
@@ -1638,7 +1680,13 @@ impl XCutionApp {
         // Collect messages to avoid borrow checker issues
         let messages: Vec<(Role, String, Vec<Attachment>)> = self
             .current_conv()
-            .map(|c| c.messages.iter().map(|m| (m.role, m.text.clone(), m.attachments.clone())).collect())
+            .map(|c| {
+                let mut msgs = Vec::with_capacity(c.messages.len());
+                for m in &c.messages {
+                    msgs.push((m.role, m.text.clone(), m.attachments.clone()));
+                }
+                msgs
+            })
             .unwrap_or_default();
         let stream_text = self.stream_text.clone();
 
@@ -3226,7 +3274,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.1", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.2", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,

@@ -5,7 +5,7 @@
 //! pelo catálogo embutido.
 
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use ahash::AHashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -83,7 +83,7 @@ enum DlEvent {
 
 pub struct DownloadManager {
     jobs: Vec<DownloadJob>,
-    cancel: HashMap<String, Arc<AtomicBool>>,
+    cancel: AHashMap<String, Arc<AtomicBool>>,
     tx: Sender<DlEvent>,
     rx: Receiver<DlEvent>,
 }

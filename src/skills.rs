@@ -13,7 +13,7 @@
 
 use crate::settings::{clamp_lines, Settings, MAX_INSTRUCTION_LINES};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use ahash::AHashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -323,10 +323,10 @@ impl SkillBook {
                 allowed: Some(HashSet::new()),
             };
         }
-        let mut allowed: Option<HashSet<String>> = None;
+        let mut allowed: Option<AHashSet<String>> = None;
         for skill in self.active_skills(settings) {
             if let Some(list) = &skill.meta.tools_allow {
-                let set: HashSet<String> = list.iter().cloned().collect();
+                let set: AHashSet<String> = list.iter().cloned().collect();
                 allowed = Some(match allowed {
                     None => set,
                     Some(cur) => cur.intersection(&set).cloned().collect(),
@@ -555,7 +555,7 @@ fn load_skill_dir(dir: &Path) -> Result<Skill, String> {
 #[derive(Clone, Debug)]
 pub struct ToolsPolicy {
     /// None = todas permitidas.
-    pub allowed: Option<HashSet<String>>,
+    pub allowed: Option<AHashSet<String>>,
 }
 
 impl ToolsPolicy {
