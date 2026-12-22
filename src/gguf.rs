@@ -131,7 +131,7 @@ pub fn parse_header(path: &Path) -> Result<GgufInfo, String> {
     };
 
     // Valores inteiros candidatos por sufixo (prefixados pela arquitetura).
-    let mut ints: AHashMap<String, u64> = HashMap::new();
+    let mut ints: AHashMap<String, u64> = AHashMap::new();
     let mut arch = String::new();
     let mut name = String::new();
 

@@ -320,7 +320,7 @@ impl SkillBook {
     pub fn policy(&self, settings: &Settings) -> ToolsPolicy {
         if !settings.tools_enabled {
             return ToolsPolicy {
-                allowed: Some(HashSet::new()),
+                allowed: Some(AHashSet::new()),
             };
         }
         let mut allowed: Option<AHashSet<String>> = None;
@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn bundled_skills_parse_and_exclude_mcp() {
         assert_eq!(BUNDLED_SKILLS.len(), 21);
-        let mut ids = HashSet::new();
+        let mut ids = AHashSet::new();
         for b in BUNDLED_SKILLS {
             assert!(ids.insert(b.id), "id duplicado: {}", b.id);
             assert_ne!(b.id, SKILL_MASTER_ID);

@@ -93,7 +93,7 @@ impl DownloadManager {
         let (tx, rx) = mpsc::channel();
         Self {
             jobs: Vec::new(),
-            cancel: HashMap::new(),
+            cancel: AHashMap::new(),
             tx,
             rx,
         }

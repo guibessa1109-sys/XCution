@@ -10,15 +10,13 @@
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use jni::objects::{JObject, JValue};
 use jni::{jni_sig, jni_str, Env, JavaVM};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::collections::VecDeque;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use ahash::{AHashMap, AHashSet, RandomState};
+use ahash::{AHashMap, AHashSet};
 use rayon::prelude::*;
 use smallvec::SmallVec;
 
@@ -672,7 +670,7 @@ fn scan_blocking() -> ScanOutcome {
     // Parallel scan of all directories
     let all_entries: Vec<DeviceEntry> = all_dirs
         .into_par_iter()
-        .flat_map(|(dir, depth)| {
+        .flat_map(|(dir, _depth)| {
             let mut local_entries = Vec::new();
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 for ent in rd.flatten() {
@@ -747,9 +745,11 @@ pub fn spawn_scan() -> std::sync::mpsc::Receiver<ScanOutcome> {
             let _ = tx.send(outcome);
         });
     if let Err(e) = spawned {
+        let mut errs = SmallVec::<[String; 4]>::new();
+        errs.push(format!("Não foi possível iniciar a busca de arquivos: {e}"));
         let _ = tx_fail.send(ScanOutcome {
             entries: Vec::new(),
-            errors: vec![format!("Não foi possível iniciar a busca de arquivos: {e}")],
+            errors: errs,
             truncated: false,
         });
     }
@@ -830,7 +830,7 @@ pub struct ThumbnailCache {
 
 impl ThumbnailCache {
     pub fn new() -> Self {
-        let pending: Arc<Mutex<AHashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let pending: Arc<Mutex<AHashSet<String>>> = Arc::new(Mutex::new(AHashSet::default()));
         let (tx, req_rx) = std::sync::mpsc::sync_channel::<String>(32);
         let (res_tx, rx) = std::sync::mpsc::channel::<(String, Result<ColorImage, String>)>();
         let pending_worker = pending.clone();
@@ -847,9 +847,9 @@ impl ThumbnailCache {
             });
         let tx = if spawned.is_err() { None } else { Some(tx) };
         Self {
-            textures: HashMap::new(),
+            textures: AHashMap::default(),
             order: VecDeque::new(),
-            failed: HashSet::new(),
+            failed: AHashSet::default(),
             pending,
             tx,
             rx,

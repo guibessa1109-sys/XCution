@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use ahash::AHashMap;
-use parking_lot::Mutex as ParkingMutex;
 use rayon::prelude::*;
 
 use crate::catalog::{Catalog, ModelStatus};
@@ -253,7 +251,6 @@ impl XCutionApp {
             picker_query: String::new(),
             picker_limit: GALLERY_PAGE,
             picker_selected: Vec::with_capacity(GALLERY_PAGE),
-            ui_string_buffer: String::with_capacity(1024),
             plus_menu_open: false,
             show_skill_master_dialog: false,
         };
@@ -1031,7 +1028,7 @@ impl eframe::App for XCutionApp {
         if let Some(rx) = &self.scan_rx {
             if let Ok(outcome) = rx.try_recv() {
                 self.device_entries = outcome.entries;
-                self.device_errors = outcome.errors;
+                self.device_errors = outcome.errors.into_iter().collect();
                 self.device_truncated = outcome.truncated;
                 self.scanning = false;
                 self.storage_granted = storage::has_storage_access();
@@ -1266,7 +1263,7 @@ impl XCutionApp {
                             let bg_color = if self.generating {
                                 theme::WARN  // Orange/red for stop
                             } else if is_pressed {
-                                theme::accent_dark()
+                                theme::accent_dim()
                             } else if is_hovered {
                                 theme::accent_light()
                             } else {
