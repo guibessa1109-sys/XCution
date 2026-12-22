@@ -35,6 +35,13 @@ pub fn clamp_lines(text: &str, max_lines: usize) -> (String, bool) {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct McpExternalServer {
+    pub name: String,
+    pub url: String,
+    pub tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub accent: String,
@@ -59,6 +66,8 @@ pub struct Settings {
     pub full_power: bool,
     /// Controle interno: skills do pacote SKW já semeadas como desativadas.
     pub bundled_skills_seeded: bool,
+    /// Servidores MCP externos configurados pelo usuário.
+    pub mcp_external_servers: Vec<McpExternalServer>,
 }
 
 impl Default for Settings {
@@ -82,6 +91,7 @@ impl Default for Settings {
             disabled_skills: Vec::new(),
             full_power: false,
             bundled_skills_seeded: false,
+            mcp_external_servers: Vec::new(),
         }
     }
 }

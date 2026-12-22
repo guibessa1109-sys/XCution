@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use rayon::prelude::*;
 
 use crate::catalog::{Catalog, ModelStatus};
 use crate::chat::{now, Attachment, ChatStore, Conversation, Message, Role};
@@ -35,9 +34,9 @@ enum Screen {
     Downloaded,
     Library,
     Plugins,
-    Images,
     Customize,
     Skills,
+    Mcps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,6 +156,11 @@ pub struct XCutionApp {
     picker_selected: Vec<DeviceEntry>,
     plus_menu_open: bool,
     show_skill_master_dialog: bool,
+
+    // MCP externo
+    mcp_new_name: String,
+    mcp_new_url: String,
+    mcp_new_tools: String,
 }
 
 impl XCutionApp {
@@ -253,6 +257,10 @@ impl XCutionApp {
             picker_selected: Vec::with_capacity(GALLERY_PAGE),
             plus_menu_open: false,
             show_skill_master_dialog: false,
+
+            mcp_new_name: String::new(),
+            mcp_new_url: String::new(),
+            mcp_new_tools: String::new(),
         };
 
         // Modelo selecionado: o último usado, se ainda estiver no aparelho.
@@ -716,6 +724,26 @@ impl XCutionApp {
                 "Download concluído: {}. Já pode carregar.",
                 newly_done.join(", ")
             ));
+            
+            // Auto-selecionar o primeiro modelo mais leve baixado se nenhum estiver selecionado
+            if self.selected_model.is_none() && self.engine.loaded.is_none() && self.engine.loading.is_none() {
+                if let Some(first) = self.store.files.first() {
+                    // Verificar se não é PcOnly
+                    if let Some(m) = self.catalog.find(&first.model_id) {
+                        if !m.is_pc_only() {
+                            self.selected_model = Some(first.model_id.clone());
+                            self.settings.last_model = Some(first.model_id.clone());
+                            self.save_settings();
+                            self.notify(format!("Modelo {} selecionado automaticamente.", first.model_id));
+                            
+                            // Carregar automaticamente
+                            let threads = self.thread_count() as i32;
+                            let kv = self.settings.kv_pref.clone();
+                            self.engine.load(&first.model_id, first.path.clone(), threads, &kv);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -866,7 +894,7 @@ impl XCutionApp {
                 ui.vertical_centered(|ui| {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("⚠ Skill Master")
+                        RichText::new("Skill Master")
                             .size(20.0)
                             .strong()
                             .color(theme::accent()),
@@ -1017,6 +1045,8 @@ Ela está sempre ativa, não pode ser desativada, substituída ou instalada por 
 
 impl eframe::App for XCutionApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // Reaplica modo imersivo a cada frame (garante persistência após resume)
+        storage::reapply_immersive_mode();
         let ctx = ui.ctx().clone();
         theme::set_accent(&self.settings.accent);
         theme::apply(&ctx, self.settings.font_scale, self.settings.compact);
@@ -1073,9 +1103,9 @@ impl eframe::App for XCutionApp {
                     Screen::Downloaded => self.downloaded_content(ui),
                     Screen::Library => self.library_content(ui),
                     Screen::Plugins => self.plugins_content(ui),
-                    Screen::Images => self.images_content(ui),
                     Screen::Customize => self.customize_content(ui),
                     Screen::Skills => self.skills_content(ui),
+                    Screen::Mcps => self.mcps_content(ui),
                 }
 
                 if let Some(msg) = self.notice.clone() {
@@ -1328,35 +1358,42 @@ impl XCutionApp {
                         .show(ui, |ui| {
                             ui.set_min_width(180.0);
                             ui.vertical(|ui| {
-                                if ui.button("🔌 Plugins").clicked() {
+                                let style = ui.style_mut();
+                                style.spacing.button_padding = Vec2::new(12.0, 10.0);
+                                style.visuals.widgets.inactive.bg_fill = theme::SURFACE_2;
+                                style.visuals.widgets.hovered.bg_fill = theme::accent_dim();
+                                style.visuals.widgets.active.bg_fill = theme::accent();
+                                
+                                if ui.selectable_label(self.screen == Screen::Plugins, "  Plugins").clicked() {
                                     self.screen = Screen::Plugins;
                                     self.plus_menu_open = false;
                                 }
-                                if ui.button("🛡 Skills").clicked() {
+                                if ui.selectable_label(self.screen == Screen::Skills, "  Skills").clicked() {
                                     self.screen = Screen::Skills;
                                     self.plus_menu_open = false;
                                 }
+                                if ui.selectable_label(self.screen == Screen::Mcps, "  MCPs").clicked() {
+                                    self.screen = Screen::Mcps;
+                                    self.plus_menu_open = false;
+                                }
                                 ui.separator();
-                                if ui.button("📷 Fotos (anexar imagens)").clicked() {
+                                if ui.selectable_label(matches!(self.picker, Some(PickerMode::Photos)), "  Fotos (anexar imagens)").clicked() {
                                     self.open_picker(PickerMode::Photos);
                                     self.plus_menu_open = false;
                                 }
-                                if ui.button("📄 Arquivos (anexar qualquer)").clicked() {
+                                if ui.selectable_label(matches!(self.picker, Some(PickerMode::Files)), "  Arquivos (anexar qualquer tipo)").clicked() {
                                     self.open_picker(PickerMode::Files);
                                     self.plus_menu_open = false;
                                 }
                                 ui.separator();
                                 let mut fp = self.settings.full_power;
-                                if ui.checkbox(&mut fp, "🧠 Full Power").changed() {
+                                if ui.checkbox(&mut fp, "  Full Power").changed() {
                                     self.settings.full_power = fp;
                                     self.save_settings();
                                 }
-                                if ui.button("➕ Nova conversa").clicked() {
-                                    let kind = match self.segment {
-                                        Segment::Chat => "chat",
-                                        Segment::Work => "trabalho",
-                                    };
-                                    self.new_conversation(kind);
+                                ui.separator();
+                                if ui.button("  Limpar seleção").clicked() {
+                                    self.pending_attachments.clear();
                                     self.plus_menu_open = false;
                                 }
                             });
@@ -1430,12 +1467,12 @@ impl XCutionApp {
                             self.screen = Screen::Plugins;
                             self.drawer_open = false;
                         }
-                        if drawer_item(ui, Icon::Image, "Imagens", false).clicked() {
-                            self.screen = Screen::Images;
-                            self.drawer_open = false;
-                        }
                         if drawer_item(ui, Icon::Palette, "Personalizar", false).clicked() {
                             self.screen = Screen::Customize;
+                            self.drawer_open = false;
+                        }
+                        if drawer_item(ui, Icon::Plugin, "MCPs", false).clicked() {
+                            self.screen = Screen::Mcps;
                             self.drawer_open = false;
                         }
                         if drawer_item(ui, Icon::Plugin, "MCPs", false).clicked() {
@@ -1461,7 +1498,7 @@ impl XCutionApp {
                         }
 
                         section_label(ui, "SKILLS");
-                        let sm = "Skill Master • on";  // sempre ativa (interna)
+                        let sm = "Skill Master";  // sempre ativa (interna)
                         if drawer_item(ui, Icon::Shield, sm, false).clicked() {
                             self.show_skill_master_dialog = true;
                             self.drawer_open = false;
@@ -2787,38 +2824,220 @@ impl XCutionApp {
 // ---------------------------------------------------------------------------
 
 impl XCutionApp {
-    fn images_content(&mut self, ui: &mut Ui) {
-        if screen_header(ui, "Imagens") { self.screen = Screen::Main; }
-        ui.vertical_centered(|ui| {
-            icons::logo(ui, 64.0);
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new("Imagens")
-                    .size(24.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Geração de imagens ainda não faz parte do escopo: o XCution roda modelos de texto GGUF 100% no aparelho.\n\nQuando houver um modelo de imagem local compatível, esta tela passa a exibir as gerações salvas em data_dir/images/.",
-                )
-                .size(13.0)
-                .color(theme::MUTED),
-            );
-            ui.add_space(16.0);
-            if chip(ui, "Voltar").clicked() {
-                self.screen = Screen::Main;
-            }
-        });
+    fn mcps_content(&mut self, ui: &mut Ui) {
+        if screen_header(ui, "MCPs") { self.screen = Screen::Main; }
+
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                section_label(ui, "SERVIDOR MCP LOCAL");
+                let running = self
+                    .mcp
+                    .as_ref()
+                    .map(|s| s.is_running())
+                    .unwrap_or(false);
+                let mcp_err = self.mcp.as_ref().and_then(|s| s.last_error.clone());
+                card(ui, |ui| {
+                    if ui
+                        .toggle_value(&mut self.settings.mcp_enabled, "Ativar servidor MCP local")
+                        .changed()
+                    {
+                        self.save_settings();
+                        self.sync_mcp();
+                        self.notify(if self.settings.mcp_enabled {
+                            "MCP local ativado."
+                        } else {
+                            "MCP local desativado."
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Porta").size(12.5).color(theme::MUTED));
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut self.settings.mcp_port)
+                                    .range(1024u16..=65535u16)
+                                    .speed(1),
+                            )
+                            .changed()
+                        {
+                            self.save_settings();
+                            self.sync_mcp();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let (txt, col) = if running {
+                            ("● rodando", theme::OK)
+                        } else {
+                            ("○ parado", theme::FAINT)
+                        };
+                        ui.label(RichText::new(txt).size(12.5).color(col));
+                        if let Some(err) = &mcp_err {
+                            ui.label(
+                                RichText::new(format!("— {err}"))
+                                    .size(11.0)
+                                    .color(theme::WARN),
+                            );
+                        }
+                    });
+                    ui.label(
+                        RichText::new(format!(
+                            "Endpoint: http://127.0.0.1:{}/  (JSON-RPC 2.0 via POST)",
+                            self.settings.mcp_port
+                        ))
+                        .size(11.5)
+                        .color(theme::MUTED)
+                        .monospace(),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Expõe: ferramentas locais permitidas + xcution.chat.complete, xcution.models.list, xcution.library.search, xcution.skills.list. Só escuta em 127.0.0.1."
+                        )
+                        .size(11.0)
+                        .color(theme::FAINT),
+                    );
+                });
+
+                ui.add_space(10.0);
+                section_label(ui, "SERVIDORES MCP EXTERNOS (configuração)");
+                card(ui, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Configure servidores MCP externos em arquivo JSON. Cada servidor define suas próprias tools."
+                        )
+                        .size(11.5)
+                        .color(theme::MUTED),
+                    );
+                    ui.add_space(8.0);
+                    
+                    // Show current external MCP servers
+                    let servers = self.settings.mcp_external_servers.clone();
+                    if servers.is_empty() {
+                        ui.label(RichText::new("Nenhum servidor MCP externo configurado.").size(12.0).color(theme::FAINT));
+                    } else {
+                        for (i, server) in servers.iter().enumerate() {
+                            Frame::NONE
+                                .fill(theme::SURFACE_2)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 8))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(&server.name).size(13.5).strong().color(theme::TEXT));
+                                            ui.label(RichText::new(format!("{} (tools: {})", server.url, server.tools.join(", "))).size(11.0).color(theme::MUTED));
+                                        });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui.small_button("Remover").clicked() {
+                                                self.settings.mcp_external_servers.remove(i);
+                                                self.save_settings();
+                                                self.sync_mcp();
+                                            }
+                                        });
+                                    });
+                                });
+                            ui.add_space(4.0);
+                        }
+                    }
+                    
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Nome").size(12.0).color(theme::MUTED));
+                        ui.add(egui::TextEdit::singleline(&mut self.mcp_new_name).hint_text("Meu Servidor").desired_width(150.0));
+                        ui.label(RichText::new("URL").size(12.0).color(theme::MUTED));
+                        ui.add(egui::TextEdit::singleline(&mut self.mcp_new_url).hint_text("http://192.168.1.100:8080").desired_width(f32::INFINITY));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Tools (separadas por vírgula)").size(12.0).color(theme::MUTED));
+                        ui.add(egui::TextEdit::singleline(&mut self.mcp_new_tools).hint_text("tool1,tool2,tool3").desired_width(f32::INFINITY));
+                    });
+                    ui.add_space(8.0);
+                    if ui.button("➕ Adicionar servidor MCP").clicked() {
+                        if !self.mcp_new_name.trim().is_empty() && !self.mcp_new_url.trim().is_empty() {
+                            let tools: Vec<String> = self.mcp_new_tools.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                            self.settings.mcp_external_servers.push(crate::settings::McpExternalServer {
+                                name: self.mcp_new_name.trim().to_string(),
+                                url: self.mcp_new_url.trim().to_string(),
+                                tools,
+                            });
+                            self.mcp_new_name.clear();
+                            self.mcp_new_url.clear();
+                            self.mcp_new_tools.clear();
+                            self.save_settings();
+                            self.sync_mcp();
+                            self.notify("Servidor MCP adicionado.");
+                        } else {
+                            self.notify("Preencha nome e URL.");
+                        }
+                    }
+                });
+
+                ui.add_space(10.0);
+                section_label(ui, "PLUGINS LOCAIS (Rust puro)");
+                card(ui, |ui| {
+                    if ui
+                        .toggle_value(
+                            &mut self.settings.tools_enabled,
+                            "Ferramentas habilitadas no chat",
+                        )
+                        .changed()
+                    {
+                        self.save_settings();
+                        self.sync_mcp();
+                    }
+                    ui.label(
+                        RichText::new(
+                            "A política das Skills (interseção) decide quais ferramentas cada mensagem pode usar. O gate é aplicado em Rust antes de executar."
+                        )
+                        .size(11.0)
+                        .color(theme::FAINT),
+                    );
+                });
+                ui.add_space(6.0);
+
+                for def in tools::TOOL_DEFS {
+                    let allowed = self.policy().allows(def.name);
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(def.name)
+                                    .size(14.0)
+                                    .strong()
+                                    .color(if allowed {
+                                        theme::TEXT
+                                    } else {
+                                        theme::DISABLED
+                                    }),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(self.policy().label(def.name))
+                                        .size(10.5)
+                                        .strong()
+                                        .color(if allowed {
+                                            theme::OK
+                                        } else {
+                                            theme::WARN
+                                        }),
+                                );
+                            });
+                        });
+                        ui.label(
+                            RichText::new(def.description)
+                                .size(11.5)
+                                .color(theme::MUTED),
+                        );
+                        ui.label(
+                            RichText::new(format!("args: {}", def.params_schema))
+                                .size(10.0)
+                                .color(theme::FAINT)
+                                .monospace(),
+                        );
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.add_space(12.0);
+            });
     }
-}
-
-// ---------------------------------------------------------------------------
-// Personalizar
-// ---------------------------------------------------------------------------
-
-impl XCutionApp {
     fn customize_content(&mut self, ui: &mut Ui) {
         if screen_header(ui, "Personalizar") { self.screen = Screen::Main; }
 
@@ -2938,108 +3157,161 @@ impl XCutionApp {
                             .disabled_skills
                             .contains(&skill.meta.id.clone())
                     };
-                    card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(&skill.meta.name)
-                                            .size(14.5)
-                                            .strong()
-                                            .color(theme::TEXT),
-                                    );
-                                    if skill.meta.placeholder {
+                    
+                    // Modern card layout with clear sections
+                    Frame::NONE
+                        .fill(theme::SURFACE)
+                        .stroke(Stroke::new(1.0, if is_master { theme::accent_soft() } else { theme::SURFACE_3 }))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            
+                            // Header row: name, status badge, priority
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new("placeholder")
-                                                .size(9.5)
-                                                .color(theme::WARN),
+                                            RichText::new(&skill.meta.name)
+                                                .size(16.0)
+                                                .strong()
+                                                .color(theme::TEXT),
                                         );
-                                    }
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "v{} • prio {}",
-                                            if skill.meta.version.is_empty() {
-                                                "?"
-                                            } else {
-                                                &skill.meta.version
-                                            },
-                                            skill.meta.priority
-                                        ))
-                                        .size(10.5)
-                                        .color(theme::FAINT),
-                                    );
-                                });
-                                ui.label(
-                                    RichText::new(format!(
-                                        "id: {} • {}",
-                                        skill.meta.id,
-                                        skill.location_label()
-                                    ))
-                                    .size(10.5)
-                                    .color(theme::FAINT),
-                                );
-                                if !skill.meta.description.is_empty() {
-                                    ui.label(
-                                        RichText::new(&skill.meta.description)
-                                            .size(11.5)
-                                            .color(theme::MUTED),
-                                    );
-                                }
-                                let tools_desc = match &skill.meta.tools_allow {
-                                    None => "ferramentas: todas".to_string(),
-                                    Some(list) if list.is_empty() => {
-                                        "ferramentas: nenhuma".to_string()
-                                    }
-                                    Some(list) => format!("ferramentas: {}", list.join(", ")),
-                                };
-                                ui.label(
-                                    RichText::new(tools_desc)
-                                        .size(10.5)
-                                        .color(theme::FAINT),
-                                );
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(if active { "● ativa" } else { "○ off" })
-                                        .size(10.5)
-                                        .color(if active {
-                                            theme::OK
+                                        ui.add_space(8.0);
+                                        // Status badge
+                                        let (badge_text, badge_color) = if is_master {
+                                            ("SKILL MASTER", theme::accent())
+                                        } else if active {
+                                            ("ATIVA", theme::OK)
                                         } else {
-                                            theme::FAINT
-                                        }),
-                                );
-                                if !is_master && ui.small_button("Editar").clicked() {
-                                    self.skill_id = skill.meta.id.clone();
-                                    self.skill_name = skill.meta.name.clone();
-                                    self.skill_priority = skill.meta.priority.to_string();
-                                    self.skill_tools = match &skill.meta.tools_allow {
-                                        None => "*".into(),
-                                        Some(list) if list.is_empty() => String::new(),
-                                        Some(list) => list.join(", "),
-                                    };
-                                    self.skill_text = skill.instructions.clone();
-                                }
-                                if !is_master && ui.small_button("Excluir").clicked() {
-                                    match self.book.uninstall(&skill.meta.id) {
-                                        Ok(()) => {
-                                            self.settings
-                                                .disabled_skills
-                                                .retain(|d| d != &skill.meta.id);
-                                            self.save_settings();
-                                            self.notify("Skill removida.");
+                                            ("INATIVA", theme::FAINT)
+                                        };
+                                        let (badge_rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(80.0, 22.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            badge_rect,
+                                            CornerRadius::same(11),
+                                            if is_master { theme::accent_dim() } else if active { Color32::from_rgba_unmultiplied(0x2E, 0x7D, 0x32, 0xE0) } else { theme::SURFACE_3 },
+                                        );
+                                        ui.painter().rect_stroke(
+                                            badge_rect,
+                                            CornerRadius::same(11),
+                                            Stroke::new(1.0, badge_color),
+                                            StrokeKind::Inside,
+                                        );
+                                        ui.painter().text(
+                                            badge_rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            badge_text,
+                                            FontId::proportional(9.0),
+                                            badge_color,
+                                        );
+                                        
+                                        if skill.meta.placeholder {
+                                            ui.add_space(8.0);
+                                            ui.label(
+                                                RichText::new("placeholder")
+                                                    .size(9.0)
+                                                    .color(theme::WARN)
+                                                    .italics(),
+                                            );
                                         }
-                                        Err(e) => self.notify(format!("Falha: {e}")),
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("v{}", 
+                                                if skill.meta.version.is_empty() { "?" } else { &skill.meta.version }))
+                                                .size(10.0)
+                                                .color(theme::FAINT),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("prio {}", skill.meta.priority))
+                                                .size(10.0)
+                                                .color(theme::FAINT),
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            RichText::new(format!("id: {}", skill.meta.id))
+                                                .size(9.5)
+                                                .color(theme::FAINT)
+                                                .monospace(),
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            RichText::new(skill.location_label())
+                                                .size(9.5)
+                                                .color(theme::FAINT),
+                                        );
+                                    });
+                                });
+                            });
+                            
+                            // Description
+                            if !skill.meta.description.is_empty() {
+                                ui.add_space(8.0);
+                                ui.separator();
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(&skill.meta.description)
+                                        .size(11.0)
+                                        .color(theme::MUTED),
+                                );
+                            }
+                            
+                            // Tools allowed
+                            ui.add_space(8.0);
+                            let tools_desc = match &skill.meta.tools_allow {
+                                None => "Todas as ferramentas".to_string(),
+                                Some(list) if list.is_empty() => "Nenhuma ferramenta".to_string(),
+                                Some(list) => format!("Ferramentas: {}", list.join(", ")),
+                            };
+                            Frame::NONE
+                                .fill(theme::BG)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("⚙").size(14.0).color(theme::accent()));
+                                        ui.label(
+                                            RichText::new(tools_desc)
+                                                .size(10.5)
+                                                .color(theme::MUTED),
+                                        );
+                                    });
+                                });
+                            
+                            // Actions row
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                if !is_master {
+                                    if ui.button("✏ Editar").clicked() {
+                                        self.skill_id = skill.meta.id.clone();
+                                        self.skill_name = skill.meta.name.clone();
+                                        self.skill_priority = skill.meta.priority.to_string();
+                                        self.skill_tools = match &skill.meta.tools_allow {
+                                            None => "*".into(),
+                                            Some(list) if list.is_empty() => String::new(),
+                                            Some(list) => list.join(", "),
+                                        };
+                                        self.skill_text = skill.instructions.clone();
                                     }
-                                }
-                                let toggle_label = if is_master {
-                                    "Skill Master (sempre ativa)"
-                                } else if active {
-                                    "Desativar"
-                                } else {
-                                    "Ativar"
-                                };
-                                if ui.small_button(toggle_label).clicked() {
-                                    if !is_master {
+                                    if ui.button("🗑 Excluir").clicked() {
+                                        match self.book.uninstall(&skill.meta.id) {
+                                            Ok(()) => {
+                                                self.settings
+                                                    .disabled_skills
+                                                    .retain(|d| d != &skill.meta.id);
+                                                self.save_settings();
+                                                self.notify("Skill removida.");
+                                            }
+                                            Err(e) => self.notify(format!("Falha: {e}")),
+                                        }
+                                    }
+                                    let toggle_label = if active { "Desativar" } else { "Ativar" };
+                                    if ui.button(toggle_label).clicked() {
                                         if active {
                                             self.settings
                                                 .disabled_skills
@@ -3052,11 +3324,17 @@ impl XCutionApp {
                                         self.save_settings();
                                         self.sync_mcp();
                                     }
+                                } else {
+                                    ui.label(
+                                        RichText::new("Skill Master — sempre ativa (não editável)")
+                                            .size(11.0)
+                                            .color(theme::FAINT)
+                                            .italics(),
+                                    );
                                 }
                             });
                         });
-                    });
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                 }
 
                 ui.add_space(10.0);
@@ -3271,7 +3549,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.2", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.3", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,

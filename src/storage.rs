@@ -298,6 +298,143 @@ pub fn request_storage_access() {
     });
 }
 
+/// Reaplica o modo imersivo (útil no onResume do Android).
+/// Deve ser chamado sempre que o app voltar ao foreground.
+pub fn reapply_immersive_mode() {
+    setup_window();
+}
+
+/// Configura o modo de teclado (IME) para redimensionar o layout
+/// quando o teclado aparecer/desaparecer.
+pub fn setup_ime_mode() {
+    run_on_main(|env, act| {
+        let window = match env.call_method(
+            act,
+            jni_str!("getWindow"),
+            jni_sig!("()Landroid/view/Window;"),
+            &[],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(w) => w,
+                Err(e) => {
+                    log::warn!("setup_ime_mode: janela nula: {e:?}");
+                    clear_exception(env);
+                    return;
+                }
+            },
+            Err(e) => {
+                log::warn!("setup_ime_mode: getWindow falhou: {e:?}");
+                clear_exception(env);
+                return;
+            }
+        };
+        // SOFT_INPUT_ADJUST_RESIZE = 0x10
+        if env
+            .call_method(
+                &window,
+                jni_str!("setSoftInputMode"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(0x10)],
+            )
+            .is_err()
+        {
+            clear_exception(env);
+        }
+    });
+}
+
+/// Mostra/oculta o teclado virtual programaticamente.
+pub fn set_keyboard_visibility(show: bool) {
+    let show = show; // Move into closure
+    run_on_main(move |env, act| {
+        // Get InputMethodManager
+        let input_method_str = match env.new_string("input_method") {
+            Ok(s) => s,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("new_string falhou: {e:?}");
+                return;
+            }
+        };
+        let imm_obj = match env.call_method(
+            act,
+            jni_str!("getSystemService"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+            &[JValue::Object(input_method_str.as_ref())],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(o) => o,
+                Err(e) => {
+                    clear_exception(env);
+                    log::warn!("getSystemService falhou: {e:?}");
+                    return;
+                }
+            },
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("getSystemService falhou: {e:?}");
+                return;
+            }
+        };
+        
+        // Get window token
+        let window = match env.call_method(
+            act,
+            jni_str!("getWindow"),
+            jni_sig!("()Landroid/view/Window;"),
+            &[],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(w) => w,
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        let decor_view = match env.call_method(
+            &window,
+            jni_str!("getDecorView"),
+            jni_sig!("()Landroid/view/View;"),
+            &[],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(dv) => dv,
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        let token = match env.call_method(
+            &decor_view,
+            jni_str!("getWindowToken"),
+            jni_sig!("()Landroid/os/IBinder;"),
+            &[],
+        ) {
+            Ok(v) => match v.l() {
+                Ok(t) => t,
+                Err(_) => return,
+            },
+            Err(_) => return,
+        };
+        
+        if show {
+            let _ = env.call_method(
+                &imm_obj,
+                jni_str!("showSoftInput"),
+                jni_sig!("(Landroid/view/View;I)Z"),
+                &[JValue::Object(&act), JValue::Int(0)],
+            );
+        } else {
+            let _ = env.call_method(
+                &imm_obj,
+                jni_str!("hideSoftInputFromWindow"),
+                jni_sig!("(Landroid/os/IBinder;I)Z"),
+                &[JValue::Object(&token), JValue::Int(0)],
+            );
+        }
+    });
+}
+
+
+
 /// Configura a janela: modo de teclado com resize, barras do sistema com a cor
 /// de fundo do app e `decorFitsSystemWindows` (evita a barra de navegação
 /// cobrindo o compositor). Deve rodar na thread principal Java.
@@ -538,6 +675,10 @@ const VIDEO_EXTS: &[&str] = &[
     "mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "flv", "wmv", "ts",
 ];
 const ARCHIVE_EXTS: &[&str] = &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "jar"];
+
+
+/// Reaplica o modo imersivo (útil no onResume do Android).
+/// Deve ser chamado sempre que o app voltar ao foreground.
 
 pub fn ext_lower(name: &str) -> String {
     match name.rsplit_once('.') {
