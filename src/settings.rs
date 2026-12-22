@@ -4,6 +4,19 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+/// Tema de fundo do app
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    Auto,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self { ThemeMode::Dark }
+}
+
 /// Limite máximo de linhas para as instruções personalizadas do usuário.
 pub const MAX_INSTRUCTION_LINES: usize = 50_000;
 
@@ -47,6 +60,7 @@ pub struct Settings {
     pub accent: String,
     pub font_scale: f32,
     pub compact: bool,
+    pub theme_mode: ThemeMode,
     pub kv_pref: String, // "auto" | "q8" | "q4" | "f16"
     pub temp: f32,
     pub top_p: f32,
@@ -76,6 +90,7 @@ impl Default for Settings {
             accent: "crimson".into(),
             font_scale: 1.0,
             compact: false,
+            theme_mode: ThemeMode::default(),
             kv_pref: "auto".into(),
             temp: 0.7,
             top_p: 0.9,

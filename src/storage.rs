@@ -521,8 +521,26 @@ pub fn setup_window() {
             clear_exception(env);
         }
 
-        // Immersive mode: use WindowInsetsController (API 30+) or legacy flags
-        // with IMMERSIVE_STICKY so bars reappear on swipe from edge
+        // Immersive mode: PROPER sticky mode - bars auto-hide but reappear on swipe from edge
+        // Key: setDecorFitsSystemWindows(true) so layout doesn't go under bars
+        // For API 30+: use WindowInsetsController with BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // For API 19-29: use legacy flags with IMMERSIVE_STICKY
+        
+        // First, ensure decor fits system windows so content doesn't go under bars
+        if sdk >= 30 {
+            if env
+                .call_method(
+                    &window,
+                    jni_str!("setDecorFitsSystemWindows"),
+                    jni_sig!("(Z)V"),
+                    &[JValue::Bool(true as jni::sys::jboolean)],
+                )
+                .is_err()
+            {
+                clear_exception(env);
+            }
+        }
+
         if sdk >= 30 {
             let insets_controller = match env.call_method(
                 &window,
@@ -542,22 +560,23 @@ pub fn setup_window() {
                     return;
                 }
             };
-            // Set behavior to show bars on swipe (transient)
+            // CRITICAL: Set behavior to SHOW bars on swipe (transient)
+            // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE = 1
             let _ = env.call_method(
                 &insets_controller,
                 jni_str!("setSystemBarsBehavior"),
                 jni_sig!("(I)V"),
-                &[JValue::Int(1)], // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                &[JValue::Int(1)],
             );
-            // Initially hide bars
+            // Initially hide bars - they will reappear on swipe from edge due to sticky behavior
             let _ = env.call_method(
                 &insets_controller,
                 jni_str!("hide"),
                 jni_sig!("(I)V"),
                 &[JValue::Int(0x3)], // Type.statusBars() | Type.navigationBars()
             );
-        } else {
-            // Legacy immersive sticky mode (API 19-29)
+        } else if sdk >= 19 {
+            // Legacy immersive STICKY mode (API 19-29)
             let decor_view = match env.call_method(
                 &window,
                 jni_str!("getDecorView"),
@@ -578,7 +597,8 @@ pub fn setup_window() {
                     return;
                 }
             };
-            // IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN | LAYOUT_STABLE | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN
+            // IMMERSIVE_STICKY (0x1000) | HIDE_NAVIGATION (0x2) | FULLSCREEN (0x4)
+            // | LAYOUT_STABLE (0x100) | LAYOUT_HIDE_NAVIGATION (0x200) | LAYOUT_FULLSCREEN (0x400)
             let flags = 0x1000 | 0x2 | 0x4 | 0x100 | 0x200 | 0x400;
             if env
                 .call_method(
@@ -592,7 +612,7 @@ pub fn setup_window() {
                 clear_exception(env);
             }
         }
-        // Don't use FLAG_LAYOUT_NO_LIMITS - it prevents proper IME resize
+        // IMPORTANT: Do NOT use FLAG_LAYOUT_NO_LIMITS - it prevents proper IME resize
     });
 }
 

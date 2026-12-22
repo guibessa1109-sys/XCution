@@ -14,6 +14,13 @@ pub struct DeviceProfile {
     pub total_storage_gb: f32,
     pub cores: usize,
     pub arch: String,
+    // Extended device info
+    pub manufacturer: String,
+    pub model: String,
+    pub android_version: String,
+    pub api_level: u32,
+    pub kernel_version: String,
+    pub max_cpu_freq_ghz: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,15 +34,40 @@ impl DeviceProfile {
     pub fn probe() -> Self {
         let (total_kb, avail_kb) = read_meminfo();
         let (free_s, total_s) = statvfs_gb(storage_path());
+        
+        // Get extended device info
+        let manufacturer = read_sys_prop("ro.product.manufacturer").unwrap_or_else(|| "Unknown".into());
+        let model = read_sys_prop("ro.product.model").unwrap_or_else(|| "Unknown".into());
+        let android_version = read_sys_prop("ro.build.version.release").unwrap_or_else(|| "Unknown".into());
+        let api_level = read_sys_prop("ro.build.version.sdk")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        let kernel_version = read_file("/proc/version")
+            .and_then(|s| s.split_whitespace().nth(2).map(|s| s.to_string()))
+            .unwrap_or_else(|| "Unknown".into());
+        let max_cpu_freq_ghz = read_max_cpu_freq_ghz();
+        
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let arch = std::env::consts::ARCH.to_string();
+        
+        let (total_kb, avail_kb) = read_meminfo();
+        let (free_s, total_s) = statvfs_gb(storage_path());
+        
         Self {
             total_ram_gb: total_kb as f32 / 1024.0 / 1024.0,
             available_ram_gb: avail_kb as f32 / 1024.0 / 1024.0,
             free_storage_gb: free_s,
             total_storage_gb: total_s,
-            cores: std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4),
+            cores,
             arch: std::env::consts::ARCH.to_string(),
+            manufacturer,
+            model,
+            android_version,
+            api_level,
+            kernel_version,
+            max_cpu_freq_ghz,
         }
     }
 
@@ -73,6 +105,36 @@ impl DeviceProfile {
         let kv_q4 = kv_fp16_gb * 0.25;
         let overhead = 0.35;
         (weights + kv_q8 + overhead, weights + kv_q4 + overhead)
+    }
+}
+
+fn read_sys_prop(key: &str) -> Option<String> {
+    let path = format!("/sys/prop/{}", key);
+    fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+fn read_file(path: &str) -> Option<String> {
+    fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+fn read_max_cpu_freq_ghz() -> f32 {
+    // Try to read max CPU frequency from sysfs
+    let paths = [
+        "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq",
+        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq",
+    ];
+    for path in paths {
+        if let Ok(content) = fs::read_to_string(path) {
+            if let Ok(khz) = content.trim().parse::<u64>() {
+                return (khz as f32) / 1_000_000.0; // Convert kHz to GHz
+            }
+        }
+    }
+    // Fallback: estimate based on architecture
+    if std::env::consts::ARCH == "aarch64" {
+        2.8 // Typical max for modern ARM64
+    } else {
+        2.0
     }
 }
 

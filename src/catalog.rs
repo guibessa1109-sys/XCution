@@ -141,6 +141,12 @@ mod tests {
             total_storage_gb: 128.0,
             cores: 8,
             arch: "aarch64".into(),
+            manufacturer: "Test".into(),
+            model: "TestModel".into(),
+            android_version: "14".into(),
+            api_level: 34,
+            kernel_version: "5.15".into(),
+            max_cpu_freq_ghz: 2.8,
         }
     }
 

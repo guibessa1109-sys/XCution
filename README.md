@@ -34,7 +34,7 @@ O APK é compilado automaticamente pelo GitHub Actions a cada push na `main`:
 
 Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (permitir instalar de fontes desconhecidas). Detalhes em `docs/BUILD.md`.
 
-## O que o app faz (v0.9.4)
+## O que o app faz (v0.9.6)
 
 - **Chat local**: streaming de tokens, parar, regenerar, copiar, histórico persistente em JSON.
 - **Trabalhos**: conversas de longo prazo com o mesmo motor, separadas do chat.
@@ -59,6 +59,9 @@ Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (per
 - **Drawer divider**: separação visual limpa.
 - **Emojis válidos**: sem símbolos quebrados.
 - **Back button nativo**: navegação por botão voltar do Android.
+- **Splash screen animada**: 3.5s com logo, barra de progresso e versão.
+- **8 modelos Qwen 4**: 0.5B, 1.5B, 3B, 7B, 14B, 32B, 72B, 110B-A17B (MoE).
+- **Catálogo expandido**: 27 modelos no total (Qwen 3/4, Gemma 4, Mistral 5, Nemotron 3.5, gpt-oss, Kimi K3).
 
 ## Estrutura
 

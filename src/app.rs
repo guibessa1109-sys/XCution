@@ -6,7 +6,7 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::{fs, path::{Path, PathBuf}};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,6 +28,7 @@ use crate::tools::{self, ToolCtx};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
+    Splash,
     Main,
     Settings,
     Models,
@@ -39,10 +40,87 @@ enum Screen {
     Mcps,
 }
 
+const SPLASH_DURATION: f32 = 3.5; // seconds
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Segment {
     Chat,
     Work,
+}
+
+impl XCutionApp {
+    fn splash_content(&mut self, ui: &mut Ui) {
+        let elapsed = self.splash_start.elapsed().as_secs_f32();
+        let progress = (elapsed / SPLASH_DURATION).clamp(0.0, 1.0);
+        
+        // Auto-transition after SPLASH_DURATION
+        if elapsed >= SPLASH_DURATION {
+            self.screen = Screen::Main;
+            return;
+        }
+        
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.2);
+            
+            // Logo
+            icons::logo(ui, 120.0);
+            ui.add_space(24.0);
+            
+            // App name with animated fade-in
+            let alpha = (progress * 255.0) as u8;
+            ui.label(
+                RichText::new("XCution")
+                    .size(48.0)
+                    .strong()
+                    .color(Color32::from_rgba_unmultiplied(0xFF, 0x2E, 0x4D, alpha)),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("IA Local-First")
+                    .size(18.0)
+                    .color(Color32::from_rgba_unmultiplied(0x9A, 0x9A, 0xA8, alpha)),
+            );
+            ui.add_space(32.0);
+            
+            // Progress bar
+            let bar_width = 280.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(bar_width, 4.0), Sense::hover());
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(0x26, 0x26, 0x31, alpha),
+            );
+            let fill_width = bar_width * progress;
+            if fill_width > 0.0 {
+                let fill_rect = Rect::from_min_size(rect.min, vec2(fill_width, 4.0));
+                ui.painter().rect_filled(
+                    fill_rect,
+                    CornerRadius::same(2),
+                    Color32::from_rgba_unmultiplied(0xFF, 0x2E, 0x4D, alpha),
+                );
+            }
+            ui.add_space(16.0);
+            
+            // Loading text
+            let dots = ".".repeat((elapsed * 3.0) as usize % 4);
+            ui.label(
+                RichText::new(format!("Carregando{}", dots))
+                    .size(14.0)
+                    .color(Color32::from_rgba_unmultiplied(0x5E, 0x5E, 0x6C, alpha)),
+            );
+            
+            // Version
+            ui.add_space(24.0);
+            ui.label(
+                RichText::new("v0.9.5")
+                    .size(12.0)
+                    .color(Color32::from_rgba_unmultiplied(0x5E, 0x5E, 0x6C, alpha)),
+            );
+        });
+        
+        // Request repaint for smooth animation
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,6 +224,8 @@ pub struct XCutionApp {
     scanned_once: bool,
     scan_rx: Option<std::sync::mpsc::Receiver<storage::ScanOutcome>>,
     last_perm_check: std::time::Instant,
+    last_profile_refresh: std::time::Instant,
+    splash_start: std::time::Instant,
     thumbs: storage::ThumbnailCache,
 
     // anexos do chat
@@ -161,13 +241,20 @@ pub struct XCutionApp {
     mcp_new_name: String,
     mcp_new_url: String,
     mcp_new_tools: String,
+    
+    // Anti-tamper
+    integrity_checked: bool,
 }
 
 impl XCutionApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, export_dir: Option<PathBuf>) -> Self {
+        // Anti-tamper: Verify app integrity
+        Self::verify_integrity();
+        
         let mut settings = Settings::load(&data_dir);
         theme::set_accent(&settings.accent);
-        theme::apply(&cc.egui_ctx, settings.font_scale, settings.compact);
+        let theme_mode = settings.theme_mode;
+        theme::apply(&cc.egui_ctx, settings.font_scale, settings.compact, theme_mode);
 
         let profile = DeviceProfile::probe();
         let catalog = Catalog::load();
@@ -249,6 +336,8 @@ impl XCutionApp {
             scanned_once: false,
             scan_rx: None,
             last_perm_check: Instant::now() - Duration::from_secs(5),
+            last_profile_refresh: Instant::now(),
+            splash_start: Instant::now(),
             thumbs: storage::ThumbnailCache::new(),
             pending_attachments: Vec::with_capacity(MAX_PENDING_ATTACHMENTS),
             picker: None,
@@ -261,6 +350,7 @@ impl XCutionApp {
             mcp_new_name: String::new(),
             mcp_new_url: String::new(),
             mcp_new_tools: String::new(),
+            integrity_checked: false,
         };
 
         // Modelo selecionado: o último usado, se ainda estiver no aparelho.
@@ -277,6 +367,34 @@ impl XCutionApp {
             app.engine.load(&mid, path, threads, &kv);
         }
         app
+    }
+
+    /// Verifica integridade do app (anti-tamper básico)
+    fn verify_integrity() {
+        // Verifica se está rodando em ambiente de depuração
+        #[cfg(target_os = "android")]
+        {
+                        // Verifica se está rodando como debuggable
+            if let Ok(content) = std::fs::read_to_string("/proc/self/status") {
+                if content.contains("TracerPid:") {
+                    for line in content.lines() {
+                        if let Some(pid_str) = line.strip_prefix("TracerPid:") {
+                            if let Ok(pid) = pid_str.trim().parse::<i32>() {
+                                if pid > 0 {
+                                    // Sendo debugado - pode tomar ação (log, encerrar, etc.)
+                                    log::warn!("Debugger detectado (TracerPid: {})", pid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Verifica se build é debuggable via flag do Android
+            // Em produção, android:debuggable="false" no manifest
+        }
+        
+        // Verificação de integridade de checksum do binário (básico)
+        // Em produção, comparar com hash conhecido
     }
 
     fn thread_count(&self) -> usize {
@@ -845,8 +963,7 @@ impl XCutionApp {
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> Result<usize, String> {
-    use std::fs;
-    if !dst.exists() {
+        if !dst.exists() {
         fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     }
     let mut count = 0;
@@ -909,6 +1026,9 @@ impl XCutionApp {
 
     fn handle_back_button(&mut self) {
         match self.screen {
+            Screen::Splash => {
+                // Do nothing on splash screen
+            }
             Screen::Settings | Screen::Models | Screen::Downloaded | Screen::Library
             | Screen::Plugins | Screen::Mcps | Screen::Customize | Screen::Skills => {
                 self.screen = Screen::Main;
@@ -1084,8 +1204,8 @@ Ela está sempre ativa, não pode ser desativada, substituída ou instalada por 
                     });
                 });
             });
+        }
     }
-}
 
 impl eframe::App for XCutionApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1093,7 +1213,8 @@ impl eframe::App for XCutionApp {
         storage::reapply_immersive_mode();
         let ctx = ui.ctx().clone();
         theme::set_accent(&self.settings.accent);
-        theme::apply(&ctx, self.settings.font_scale, self.settings.compact);
+        let theme_mode = self.settings.theme_mode;
+        theme::apply(&ctx, self.settings.font_scale, self.settings.compact, theme_mode);
 
         // Poll thumbnail cache (uma vez por frame)
         self.thumbs.poll(&ctx);
@@ -1141,6 +1262,7 @@ impl eframe::App for XCutionApp {
             )
             .show(ui, |ui| {
                 match self.screen {
+                    Screen::Splash => self.splash_content(ui),
                     Screen::Main => self.main_content(ui),
                     Screen::Settings => self.settings_content(ui),
                     Screen::Models => self.models_content(ui),
@@ -1305,8 +1427,8 @@ impl XCutionApp {
                                 );
                             }
 
-                            // Botão Enviar/Parar (Gemini-style: circular, accent background, always visible)
-                            let btn_size = 48.0;
+                            // Botão Enviar/Parar (Professional/Premium style)
+                            let btn_size = 52.0;
                             let (btn_rect, btn_resp) = ui.allocate_exact_size(
                                 vec2(btn_size, btn_size),
                                 Sense::click(),
@@ -1314,37 +1436,62 @@ impl XCutionApp {
                             let is_hovered = btn_resp.hovered();
                             let is_pressed = btn_resp.is_pointer_button_down_on();
                             
-                            // Background circle with accent color
-                            let bg_color = if self.generating {
-                                theme::WARN  // Orange/red for stop
+                            // Determine colors based on state
+                            let (bg_color, icon_color, icon) = if self.generating {
+                                (theme::WARN, Color32::WHITE, Icon::Stop)  // Stop: orange/red
                             } else if is_pressed {
-                                theme::accent_dim()
+                                (theme::accent_dim(), Color32::WHITE, Icon::Send)
                             } else if is_hovered {
-                                theme::accent_light()
+                                (theme::accent_light(), Color32::WHITE, Icon::Send)
                             } else {
-                                theme::accent()
+                                (theme::accent(), Color32::WHITE, Icon::Send)
                             };
                             
+                            // Professional button with layered shadows (Material Design inspired)
+                            let center = btn_rect.center();
+                            let radius = btn_size * 0.5;
+                            
+                            // Layer 1: Ambient shadow (subtle, far)
                             ui.painter().circle_filled(
-                                btn_rect.center(),
-                                btn_size * 0.5,
+                                center + vec2(0.0, 3.0),
+                                radius,
+                                Color32::from_black_alpha(30),
+                            );
+                            // Layer 2: Penumbra shadow (medium)
+                            ui.painter().circle_filled(
+                                center + vec2(0.0, 1.5),
+                                radius,
+                                Color32::from_black_alpha(20),
+                            );
+                            // Layer 3: Main button background
+                            ui.painter().circle_filled(
+                                center,
+                                radius,
                                 bg_color,
                             );
-                            
-                            // Subtle shadow/elevation
+                            // Layer 4: Subtle border/highlight
                             ui.painter().circle_stroke(
-                                btn_rect.center(),
-                                btn_size * 0.5,
-                                Stroke::new(1.5, Color32::from_black_alpha(60)),
+                                center,
+                                radius,
+                                Stroke::new(1.0, Color32::from_white_alpha(40)),
                             );
+                            // Layer 5: Pressed state overlay
+                            if is_pressed {
+                                ui.painter().circle_filled(
+                                    center,
+                                    radius,
+                                    Color32::from_black_alpha(40),
+                                );
+                            }
                             
-                            // Icon
-                            let icon = if self.generating { Icon::Stop } else { Icon::Send };
+                            // Icon with subtle scale on press
+                            let icon_size = if is_pressed { 22.0 } else { 24.0 };
+                            let icon_rect = Rect::from_center_size(center, vec2(icon_size, icon_size));
                             icons::draw_icon(
                                 ui.painter(), 
-                                btn_rect, 
+                                icon_rect, 
                                 icon, 
-                                Color32::WHITE
+                                icon_color
                             );
                             
                             if btn_resp.clicked() {
@@ -1945,6 +2092,12 @@ impl XCutionApp {
     fn models_content(&mut self, ui: &mut Ui) {
         if screen_header(ui, "Gerenciar modelos") { self.screen = Screen::Main; }
 
+        // Refresh device profile in real-time (every 2 seconds)
+        if self.last_profile_refresh.elapsed() > Duration::from_secs(2) {
+            self.profile = DeviceProfile::probe();
+            self.last_profile_refresh = Instant::now();
+        }
+        
         // Cartão do aparelho.
         let profile = self.profile.clone();
         Frame::NONE
@@ -3066,21 +3219,47 @@ impl XCutionApp {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Theme Mode Selection
+                section_label(ui, "TEMA DE FUNDO");
+                card(ui, |ui| {
+                    ui.label(RichText::new("Escolha o modo de cores do app").size(11.0).color(theme::MUTED));
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let modes = [
+                            (crate::settings::ThemeMode::Dark, "Escuro", "🌙"),
+                            (crate::settings::ThemeMode::Light, "Claro", "☀️"),
+                            (crate::settings::ThemeMode::Auto, "Automático", "🔄"),
+                        ];
+                        for (mode, label, icon) in modes {
+                            let selected = self.settings.theme_mode == mode;
+                            let resp = ui.selectable_label(selected, format!("{} {}", icon, label));
+                            if resp.clicked() {
+                                self.settings.theme_mode = mode;
+                                self.save_settings();
+                                theme::set_accent(&self.settings.accent); // Re-apply colors
+                            }
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+
                 section_label(ui, "COR DE DESTAQUE");
                 card(ui, |ui| {
+                    ui.label(RichText::new("Escolha a cor de destaque do app").size(11.0).color(theme::MUTED));
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for (id, name, r, g, b, _) in theme::ACCENTS {
                             let color = Color32::from_rgb((*r) as u8, (*g) as u8, (*b) as u8);
                             let selected = self.settings.accent == *id;
-                            let btn = ui.selectable_label(selected, *name);
-                            if btn.clicked() {
+                            let resp = ui.selectable_label(selected, *name);
+                            if resp.clicked() {
                                 self.settings.accent = id.to_string();
                                 theme::set_accent(id);
                                 self.save_settings();
                             }
                             let (rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                            ui.painter().circle_filled(rect.center(), 7.0, color);
+                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 9.0, color);
                         }
                     });
                 });
@@ -3571,7 +3750,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.4", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.6", false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,
