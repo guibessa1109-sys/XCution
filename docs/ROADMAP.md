@@ -8,9 +8,10 @@
 - [x] Catálogo inicial com dados do Hugging Face
 - [x] Ícone e logo próprios (script reprodutível)
 - [x] Workflow GitHub Actions (Rust + NDK + cargo-apk → artifact APK)
-- [ ] Primeiro APK compilado e instalado no aparelho (aguarda push + auth no GitHub)
+- [x] Primeiro APK compilado pelo CI (run `50957557192`, commit `d5d10ce`, 5.3 MB, assinado)
+- [ ] APK instalado e testado no aparelho (pendente: baixar o artifact e instalar)
 
-## Fase 1 — Motor local ✅ (código; binário só no CI)
+## Fase 1 — Motor local ✅ (compilado no APK do CI)
 - [x] Ponte C++ própria (`native/xcution_llama.cpp`) sobre llama.cpp `b13586`
 - [x] Build estático llama.cpp arm64 no CI (`scripts/ci/build_llama.sh`, cacheado)
 - [x] `build.rs`: compila a ponte + linka archives; fallback `xcution_no_llama` fora do CI
@@ -40,6 +41,7 @@
 ## Fase 4 — Catálogo e release 🟡
 - [ ] Verificar os 3 modelos sem repo público (qwen3-235b, gpt-oss-120b, kimi-k3) e fixar SHA-256
 - [ ] Testes em aparelhos de 4/8/12/16 GB
-- [ ] Release assinado (keystore do projeto)
+- [x] Assinatura release estável (keystore PKCS12 nos secrets `XCUTION_KEYSTORE_B64` / `XCUTION_KEYSTORE_PASSWORD`)
+- [x] APK release compilado e assinado no CI (artifact `XCution-apk`, retenção 30 dias)
 - [x] Documentação de licenças dos modelos (`docs/MODELS.md`)
 - [ ] Skill Master definitiva do usuário (placeholder embutido até lá)

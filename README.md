@@ -1,5 +1,7 @@
 # XCution
 
+[![Android APK](https://github.com/guibessa1109-sys/XCution/actions/workflows/android.yml/badge.svg)](https://github.com/guibessa1109-sys/XCution/actions/workflows/android.yml)
+
 Workspace de IA **100% local** para Android: Rust puro na UI, llama.cpp como motor de inferência (via FFI, com `mmap`), modelos GGUF baixados do Hugging Face ou importados do aparelho.
 
 - **Sem contas** — o app não pede login em lugar nenhum.
@@ -13,10 +15,23 @@ Workspace de IA **100% local** para Android: Rust puro na UI, llama.cpp como mot
 | Fase | Conteúdo | Estado |
 |---|---|---|
 | 0 | Scaffold Rust + egui + CI + APK de validação | ✅ |
-| 1 | llama.cpp FFI (shim C++ próprio) + downloader HF (resume + SHA-256) + GGUF header + probe | ✅ código pronto (binário do motor só compila no CI com NDK) |
+| 1 | llama.cpp FFI (shim C++ próprio) + downloader HF (resume + SHA-256) + GGUF header + probe | ✅ APK do CI com llama.cpp `b13586` linkado (arm64, estático) |
 | 2 | UI completa: chat streaming, trabalhos, biblioteca, downloads, settings, personalizar | ✅ |
 | 3 | Skills / Skill Master (gate em Rust) / ferramentas nativas / servidor MCP local | ✅ |
-| 4 | Catálogo verificado + testes + APK no CI | 🟡 catálogo parcialmente verificado; APK gerado pelo Actions |
+| 4 | Catálogo verificado + testes + APK no CI | ✅ APK release assinado no CI; 🟡 catálogo parcialmente verificado |
+
+## APK
+
+O APK é compilado automaticamente pelo GitHub Actions a cada push na `main`:
+**Actions → Android APK → run mais recente → Artifacts → `XCution-apk`**.
+
+- Primeiro build verde: run [`50957557192`](https://github.com/guibessa1109-sys/XCution/actions/runs/50957557192) (commit `d5d10ce`), 22/22 testes passando
+- `XCution.apk`: ~5.3 MB, `arm64-v8a` (minSdk 24 / targetSdk 34), pacote `com.xcution.app`
+- Conteúdo: `libxcution.so` (app + eframe/egui + ponte C++ + llama.cpp/ggml estáticos), `libc++_shared.so`, ícone, manifest
+- Assinado com keystore release fixo (`CN=XCution, O=XCution, C=BR`; secrets `XCUTION_KEYSTORE_B64` / `XCUTION_KEYSTORE_PASSWORD`) — builds novos instalam por cima
+- SHA-256 do APK do run `50957557192`: `1e465f8f2fd4be650f1742a0c82647ca68453908113648d7e5dcae9b856b2c8f`
+
+Instalação: baixe o artifact, extraia `XCution.apk` e instale no aparelho (permitir instalar de fontes desconhecidas). Detalhes em `docs/BUILD.md`.
 
 ## O que o app faz (v0.4)
 

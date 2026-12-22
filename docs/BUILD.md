@@ -11,11 +11,17 @@ Workflow: `.github/workflows/android.yml`. A cada push na `main` (ou `workflow_d
    llama.cpp `b13586` e compila **estático** para arm64-v8a (NDK toolchain file,
    `BUILD_SHARED_LIBS=OFF`), instalando em `vendor/llama/{include,lib}`.
 5. Instala `cargo-apk 0.10.0`.
-6. Roda `cargo apk build --release --target aarch64-linux-android`. O `build.rs`
+6. Prepara a chave de assinatura: decodifica `XCUTION_KEYSTORE_B64` para
+   `$RUNNER_TEMP/xcution-release.p12` e exporta `CARGO_APK_RELEASE_KEYSTORE` /
+   `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` (fallback: keystore efêmero via
+   `keytool`).
+7. Roda `cargo apk build --release --target aarch64-linux-android`. O `build.rs`
    enxerga `vendor/llama/lib/libllama.a`, compila a ponte C++
    (`native/xcution_llama.cpp`) e linka `libllama.a libggml.a libggml-cpu.a
    libggml-base.a` (+ demais archives) na `libxcution.so`.
-7. Publica o artifact **XCution-apk** (`XCution.apk`), retenção 30 dias.
+8. Inspeciona o APK (lista libs/manifest e valida a assinatura com
+   `apksigner verify --print-certs`) e publica o artifact **XCution-apk**
+   (`XCution.apk`), retenção 30 dias.
 
 > `libc++_shared.so` é empacotado automaticamente pelo cargo-apk (o build
 > linkage usa `c++_shared`), então não há `runtime_libs` manual.
@@ -44,8 +50,14 @@ export ANDROID_HOME="$HOME/android-sdk"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
 cargo install cargo-apk --version 0.10.0 --locked
 cargo apk build --release --target aarch64-linux-android
-# saída: target/aarch64-linux-android/release/apk/XCution.apk
+# saída: target/release/apk/XCution.apk (o cargo-apk 0.10 usa target/<profile>/apk)
 ```
+
+> Saída completa do build release (run `50957557192`): `XCution.apk` com 5.3 MB;
+> `libxcution.so` com 10,6 MB descomprimido (llama.cpp/ggml estáticos + ponte
+> C++ + app Rust) e `libc++_shared.so` com 1,7 MB. O diretório também guarda o
+> intermediário `XCution-unaligned.apk` (não assinado) — o workflow ignora e
+> publica somente `XCution.apk`.
 
 ## Estrutura do APK
 

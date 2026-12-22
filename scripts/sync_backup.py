@@ -67,6 +67,8 @@ def main():
             "  android/      recursos Android (icone)\n"
             "  scripts/      utilitarios (icone, backup)\n"
             "  backup/       snapshots zip\n\n"
+            "APK: XCution.apk nesta pasta (ultimo build verde do CI;\n"
+            "tambem em Actions > Android APK > Artifacts > XCution-apk).\n\n"
             "Para atualizar este espelho: python3 scripts/sync_backup.py\n"
         )
 
