@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+*.keystore
+*.jks
+local.properties
+.DS_Store
+.idea/
+.vscode/
+android/assets/*
+!android/assets/.gitkeep
+models/
+*.gguf
+*.gguf.part

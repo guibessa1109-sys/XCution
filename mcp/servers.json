@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "bind": "127.0.0.1",
+  "servers": [],
+  "note": "Servidores MCP locais configurados pelo usuario. Vazio por padrao: o XCution nao conecta em nada externo."
+}

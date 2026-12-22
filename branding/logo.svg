@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="88%" r="62%">
+      <stop offset="0%" stop-color="#FF2E4D" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FF2E4D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="barA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF2E4D"/>
+      <stop offset="100%" stop-color="#C41F3A"/>
+    </linearGradient>
+    <linearGradient id="barB" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF6B81"/>
+      <stop offset="100%" stop-color="#FF2E4D"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="#0A0A0C"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+
+  <!-- losango externo -->
+  <path d="M256 26 L486 256 L256 486 L26 256 Z" fill="none" stroke="#FF2E4D" stroke-opacity="0.65" stroke-width="9"/>
+
+  <!-- X principal -->
+  <line x1="97" y1="97" x2="415" y2="415" stroke="url(#barA)" stroke-width="78"/>
+  <line x1="415" y1="97" x2="97" y2="415" stroke="url(#barB)" stroke-width="78"/>
+
+  <!-- centro -->
+  <circle cx="256" cy="256" r="35" fill="#0A0A0C"/>
+  <circle cx="256" cy="256" r="30" fill="none" stroke="#FF2E4D" stroke-width="14"/>
+</svg>
