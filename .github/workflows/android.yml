@@ -27,12 +27,18 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+      # O runner ubuntu-latest já traz o Android SDK pré-instalado
+      # (ANDROID_HOME=/usr/local/lib/android/sdk). Instalamos apenas os
+      # pacotes que faltam via sdkmanager (a action setup-android@v3 quebrou:
+      # o pacote "tools" foi removido do repositório do SDK).
       - name: Install Android SDK packages
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          SDKM="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"
+          if [ -z "$SDKM" ]; then SDKM="$(command -v sdkmanager)"; fi
+          test -n "$SDKM" || { echo "sdkmanager não encontrado" >&2; exit 1; }
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Export NDK variables
         run: |
@@ -44,14 +50,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: xcution-cargo-v1
+          key: xcution-cargo-v2
 
       - name: Cache llama.cpp (vendor/llama)
         id: cache-llama
         uses: actions/cache@v4
         with:
           path: vendor/llama
-          key: llama-b13586-arm64-v8a-static-v1
+          key: llama-b13586-arm64-v8a-static-v2
 
       - name: Build llama.cpp for Android (arm64-v8a, static)
         if: steps.cache-llama.outputs.cache-hit != 'true'
