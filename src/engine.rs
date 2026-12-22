@@ -348,7 +348,7 @@ pub struct GenOutcome {
 
 #[cfg(not(xcution_no_llama))]
 mod backend {
-    use super::{EngineEvent, GenOutcome, GenParams, LoadedInfo};
+    use super::{fallback_chat, EngineEvent, GenOutcome, GenParams, LoadedInfo};
     use std::ffi::{CStr, CString};
     use std::os::raw::{c_char, c_int, c_void};
     use std::path::Path;
