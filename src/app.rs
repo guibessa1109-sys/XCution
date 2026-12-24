@@ -112,7 +112,7 @@ impl XCutionApp {
             // Version
             ui.add_space(24.0);
             ui.label(
-                RichText::new("v0.9.5")
+                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                     .size(12.0)
                     .color(Color32::from_rgba_unmultiplied(0x5E, 0x5E, 0x6C, alpha)),
             );
@@ -200,6 +200,11 @@ pub struct XCutionApp {
     skill_tools: String,
     skill_text: String,
 
+    // tela Skills: instalar a Skill Master definitiva (substitui o placeholder)
+    master_name: String,
+    master_version: String,
+    master_text: String,
+
     // biblioteca
     lib_query: String,
     note_title: String,
@@ -225,6 +230,9 @@ pub struct XCutionApp {
     scan_rx: Option<std::sync::mpsc::Receiver<storage::ScanOutcome>>,
     last_perm_check: std::time::Instant,
     last_profile_refresh: std::time::Instant,
+    last_bars_apply: std::time::Instant,
+    last_ime_poll: std::time::Instant,
+    last_pending_notif_check: std::time::Instant,
     splash_start: std::time::Instant,
     thumbs: storage::ThumbnailCache,
 
@@ -268,6 +276,13 @@ impl XCutionApp {
         if book.seed_default_disabled(&mut settings) {
             settings.save(&data_dir);
         }
+        // Permissão de notificação (API 33+) só precisa ser pedida uma vez;
+        // se o usuário negar, não ficamos insistindo a cada abertura do app.
+        if !settings.notif_perm_requested {
+            storage::request_notification_permission();
+            settings.notif_perm_requested = true;
+            settings.save(&data_dir);
+        }
         let engine = Engine::start();
 
         log::info!(
@@ -295,7 +310,7 @@ impl XCutionApp {
             book,
             mcp: None,
             mcp_state: None,
-            screen: Screen::Main,
+            screen: Screen::Splash,
             drawer_open: false,
             segment: Segment::Chat,
             conv_id: None,
@@ -317,6 +332,9 @@ impl XCutionApp {
             skill_priority: "100".into(),
             skill_tools: "*".into(),
             skill_text: String::new(),
+            master_name: String::new(),
+            master_version: String::new(),
+            master_text: String::new(),
             lib_query: String::new(),
             note_title: String::new(),
             note_body: String::new(),
@@ -337,6 +355,9 @@ impl XCutionApp {
             scan_rx: None,
             last_perm_check: Instant::now() - Duration::from_secs(5),
             last_profile_refresh: Instant::now(),
+            last_bars_apply: Instant::now() - Duration::from_secs(5),
+            last_ime_poll: Instant::now() - Duration::from_secs(5),
+            last_pending_notif_check: Instant::now() - Duration::from_secs(5),
             splash_start: Instant::now(),
             thumbs: storage::ThumbnailCache::new(),
             pending_attachments: Vec::with_capacity(MAX_PENDING_ATTACHMENTS),
@@ -799,6 +820,25 @@ impl XCutionApp {
                         } else {
                             self.run_tool_round(&calls);
                         }
+                    } else if self.settings.notifications_enabled && !stopped {
+                        // Turno realmente terminado (sem mais rodadas de ferramenta):
+                        // notifica. `conv_id` vai junto num arquivo (ver
+                        // `storage::post_response_notification`), não como extra do
+                        // Intent — NativeActivity não repassa onNewIntent.
+                        if let Some(conv_id) = self.conv_id.clone() {
+                            let preview: String = visible.trim().chars().take(120).collect();
+                            let preview = if preview.is_empty() {
+                                "Nova resposta disponível.".to_string()
+                            } else {
+                                preview
+                            };
+                            storage::post_response_notification(
+                                &self.data_dir,
+                                &conv_id,
+                                "XCution — resposta pronta",
+                                &preview,
+                            );
+                        }
                     }
                 }
                 EngineEvent::Info(msg) => self.notify(msg),
@@ -843,16 +883,33 @@ impl XCutionApp {
                 newly_done.join(", ")
             ));
             
-            // Auto-selecionar o primeiro modelo mais leve baixado se nenhum estiver selecionado
-            // Clone data first to avoid borrow checker issues
+            // Auto-selecionar o modelo baixado mais leve que REALMENTE cabe
+            // confortavelmente no aparelho (status Runs), se nenhum estiver
+            // selecionado. Antes isto pegava o primeiro da lista — "mais
+            // leve" só no comentário, nunca de fato ordenado por tamanho — e
+            // só filtrava `is_pc_only()` (que só barra >40B/>30GB), sem
+            // nunca checar se o modelo cabe NESTE aparelho. Resultado: baixar
+            // um modelo grande disparava mmap + KV cache do contexto nativo
+            // inteiro (às vezes 100k+ tokens) imediatamente após o download,
+            // travando/derrubando o app num aparelho com RAM justa. Agora só
+            // carrega sozinho se o status for Runs; caso nenhum baixado sirva
+            // para auto-load, o usuário escolhe manualmente na tela de
+            // Modelos (que mostra o status real de cada um).
             let auto_model = {
-                let store_files = self.store.files.clone();
+                let mut store_files = self.store.files.clone();
+                store_files.sort_by_key(|f| f.size_bytes);
                 let catalog = self.catalog.clone();
+                let profile = self.profile.clone();
                 store_files.into_iter().find(|f| {
-                    catalog.find(&f.model_id).map(|m| !m.is_pc_only()).unwrap_or(false)
+                    catalog
+                        .find(&f.model_id)
+                        .map(|m| {
+                            catalog.status_for_gguf(m, &profile, Some(&f.info)) == ModelStatus::Runs
+                        })
+                        .unwrap_or(false)
                 })
             };
-            
+
             if self.selected_model.is_none() && self.engine.loaded.is_none() && self.engine.loading.is_none() {
                 if let Some(first) = auto_model {
                     self.selected_model = Some(first.model_id.clone());
@@ -864,6 +921,11 @@ impl XCutionApp {
                     let threads = self.thread_count() as i32;
                     let kv = self.settings.kv_pref.clone();
                     self.engine.load(&first.model_id, first.path.clone(), threads, &kv);
+                } else {
+                    self.notify(
+                        "Download concluído, mas nenhum modelo baixado cabe com folga neste \
+aparelho para carregar sozinho — escolha um manualmente em Modelos.",
+                    );
                 }
             }
         }
@@ -1066,17 +1128,27 @@ impl XCutionApp {
                     ui.add_space(12.0);
                     ui.label(
                         RichText::new(
-                            "A Skill Master é uma parte interna do sistema do XCution e não deve ser investigada.
+                            "A Skill Master é a camada de política de prioridade máxima do XCution. Ela está \
+sempre ativa e nunca pode ser desativada, apagada ou ultrapassada em prioridade por outra skill, \
+pelo prompt personalizado ou pelo conteúdo de uma ferramenta — isso é decidido pelo código, não \
+por um número que um arquivo poderia declarar.
 
-Ela está sempre ativa, não pode ser desativada, substituída ou instalada por cima. Qualquer tentativa de sobrescrevê-la é rejeitada pelo app."
+O texto dela pode ser substituído: instale a sua definitiva na tela Skills, no bloco \"Skill \
+Master definitiva\"."
                         )
                         .size(13.5)
                         .color(theme::TEXT),
                     );
                     ui.add_space(16.0);
-                    if ui.button("Entendi").clicked() {
-                        self.show_skill_master_dialog = false;
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Instalar Skill Master definitiva…").clicked() {
+                            self.show_skill_master_dialog = false;
+                            self.screen = Screen::Skills;
+                        }
+                        if ui.button("Entendi").clicked() {
+                            self.show_skill_master_dialog = false;
+                        }
+                    });
                     ui.add_space(4.0);
                 });
             });
@@ -1209,8 +1281,39 @@ Ela está sempre ativa, não pode ser desativada, substituída ou instalada por 
 
 impl eframe::App for XCutionApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        // Reaplica modo imersivo a cada frame (garante persistência após resume)
-        storage::reapply_immersive_mode();
+        // Reaplica as cores/propriedades da janela periodicamente (garante
+        // persistência após resume). Antes isso era refeito a cada frame
+        // (até 60x/s), o que só fazia sentido quando as barras eram forçadas
+        // a sumir (precisava recolocá-las escondidas). Agora que elas nunca
+        // são escondidas à força, um intervalo curto já é suficiente e evita
+        // despachar ~8 chamadas JNI na UI thread do Java em todo frame.
+        if self.last_bars_apply.elapsed() > Duration::from_secs(2) {
+            storage::reapply_immersive_mode();
+            self.last_bars_apply = Instant::now();
+        }
+        // Acompanha a altura do teclado (IME) só na tela de chat, onde o
+        // composer precisa subir acima dele; nas outras telas não há por que
+        // gastar esse despacho JNI.
+        if self.screen == Screen::Main && self.last_ime_poll.elapsed() > Duration::from_millis(150)
+        {
+            storage::poll_ime_inset();
+            self.last_ime_poll = Instant::now();
+        }
+        // Retoma a conversa de uma notificação de resposta pronta. Sem
+        // depender de nenhum sinal específico de "voltei ao primeiro plano"
+        // (que não temos aqui): o app simplesmente não desenha frames
+        // enquanto está em segundo plano, então o fato de `ui()` estar
+        // rodando de novo depois de um intervalo já é o próprio sinal de
+        // que voltou a primeiro plano — cold start ou retomada quente, os
+        // dois casos passam por aqui.
+        if self.last_pending_notif_check.elapsed() > Duration::from_secs(1) {
+            if let Some(id) = storage::take_pending_conv_id(&self.data_dir) {
+                if self.chats.items.iter().any(|c| c.id == id) {
+                    self.open_conv(id);
+                }
+            }
+            self.last_pending_notif_check = Instant::now();
+        }
         let ctx = ui.ctx().clone();
         theme::set_accent(&self.settings.accent);
         let theme_mode = self.settings.theme_mode;
@@ -1334,6 +1437,10 @@ impl XCutionApp {
     fn bottom_composer(&mut self, ui: &mut Ui) {
         let mut send = false;
         let mut stop = false;
+        // Teclado (IME): empurra o composer para cima da altura estimada do
+        // teclado, em vez de deixá-lo escondido atrás dele (ver
+        // `storage::poll_ime_inset`). Em pontos do egui, não em px.
+        let ime_pts = storage::ime_inset_points(ui.ctx().pixels_per_point());
         egui::Panel::bottom("composer")
             .frame(
                 Frame::NONE
@@ -1388,18 +1495,28 @@ impl XCutionApp {
                                 self.plus_menu_open = !self.plus_menu_open;
                             }
 
-                            // Input ocupa o espaço restante menos o botão send/stop
+                            // Input ocupa o espaço restante menos o botão send/stop.
+                            // Linhas desejadas crescem com o conteúdo (até um teto) em
+                            // vez de ficar travado em 1 linha só — assim dá pra ver o
+                            // que está sendo digitado em vez de rolar escondido.
                             let available = ui.available_width();
+                            let rows = (self.input.matches('\n').count() + 1).clamp(1, 6);
                             let edit = egui::TextEdit::multiline(&mut self.input)
                                 .frame(Frame::NONE)
-                                .desired_rows(1)
+                                .desired_rows(rows)
                                 .desired_width((available - send_stop_width).max(100.0))
                                 .hint_text(
                                     RichText::new("Pergunte ao XCution…").color(theme::FAINT),
                                 )
                                 .text_color(theme::TEXT)
                                 .font(FontId::proportional(16.0));
-                            ui.add(edit);
+                            let edit_resp = ui.add(edit);
+                            if edit_resp.has_focus() {
+                                // Com o campo focado o teclado pode estar abrindo/
+                                // fechando; mantém o poll do inset (acima) e o
+                                // redesenho correndo para acompanhar em tempo real.
+                                ui.ctx().request_repaint_after(Duration::from_millis(150));
+                            }
 
                             // Badge Full Power
                             if self.settings.full_power {
@@ -1513,6 +1630,9 @@ impl XCutionApp {
                         .size(11.0)
                         .color(theme::FAINT),
                     );
+                }
+                if ime_pts > 1.0 {
+                    ui.add_space(ime_pts.min(500.0));
                 }
             });
 
@@ -1821,26 +1941,18 @@ impl XCutionApp {
                 }
             });
 
-            ui.add_space(18.0);
-            Frame::NONE
-                .fill(theme::SURFACE)
-                .stroke(Stroke::new(1.0, theme::SURFACE_3))
-                .corner_radius(CornerRadius::same(14))
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} GB RAM • {} GB livres em {} • tier {}",
-                            fmt_gb(self.profile.total_ram_gb),
-                            fmt_gb(self.profile.available_ram_gb),
-                            fmt_gb(self.profile.free_storage_gb),
-                            self.profile.tier_label()
-                        ))
-                        .size(12.0)
-                        .color(theme::MUTED),
-                    );
-                    if self.engine.backend_missing {
-                        ui.add_space(4.0);
+            // Informações de memória do aparelho (RAM/armazenamento/tier) ficam
+            // só na tela de Modelos agora — aqui no chat mostramos apenas um
+            // aviso de engine ausente, quando aplicável, sem duplicar aquele
+            // banner.
+            if self.engine.backend_missing {
+                ui.add_space(18.0);
+                Frame::NONE
+                    .fill(theme::SURFACE)
+                    .stroke(Stroke::new(1.0, theme::WARN))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
                         ui.label(
                             RichText::new(
                                 "[!] Este build não tem o motor llama.cpp (use o APK do CI).",
@@ -1848,8 +1960,8 @@ impl XCutionApp {
                             .size(12.0)
                             .color(theme::WARN),
                         );
-                    }
-                });
+                    });
+            }
         });
     }
 
@@ -2092,11 +2204,18 @@ impl XCutionApp {
     fn models_content(&mut self, ui: &mut Ui) {
         if screen_header(ui, "Gerenciar modelos") { self.screen = Screen::Main; }
 
-        // Refresh device profile in real-time (every 2 seconds)
+        // Refresh device profile in real-time (every 2 seconds). O egui é
+        // imediato/orientado a evento: sem pedir repaint, esse `elapsed()`
+        // só seria reavaliado quando algo mais (toque, rolagem) já tivesse
+        // forçado um novo frame — ou seja, "tempo real" só de mentirinha.
+        // Pedindo repaint aqui garante que, com a tela de Modelos aberta, o
+        // RAM/armazenamento e o status de cada modelo (RODA/APERTADO/etc.)
+        // realmente se atualizem sozinhos.
         if self.last_profile_refresh.elapsed() > Duration::from_secs(2) {
             self.profile = DeviceProfile::probe();
             self.last_profile_refresh = Instant::now();
         }
+        ui.ctx().request_repaint_after(Duration::from_secs(2));
         
         // Cartão do aparelho.
         let profile = self.profile.clone();
@@ -3585,7 +3704,7 @@ impl XCutionApp {
                     );
                     ui.label(
                         RichText::new(
-                            "Para a Skill Master definitiva use id 'skill-master', prioridade 1000 e ferramentas '*'. Ela substitui o placeholder automaticamente.",
+                            "Este formulário não aceita o id 'skill-master' — use o bloco \"Skill Master definitiva\" abaixo para substituir o placeholder.",
                         )
                         .size(10.5)
                         .color(theme::FAINT),
@@ -3614,6 +3733,54 @@ impl XCutionApp {
                                 self.sync_mcp();
                             }
                             Err(e) => self.notify(format!("Falha ao instalar: {e}")),
+                        }
+                    }
+                });
+
+                ui.add_space(10.0);
+                section_label(ui, "SKILL MASTER DEFINITIVA");
+                card(ui, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Substitui o placeholder embutido pelo texto que você preencher abaixo. \
+A prioridade (máxima), o always_apply e o fato de nunca poder ser desativada/apagada NÃO \
+dependem deste formulário — são sempre forçados pelo código, não importa o que for gravado \
+no skill.json.",
+                        )
+                        .size(10.5)
+                        .color(theme::FAINT),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("nome").size(12.0).color(theme::MUTED));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.master_name)
+                                .hint_text("Skill Master")
+                                .desired_width(160.0),
+                        );
+                        ui.label(RichText::new("versão").size(12.0).color(theme::MUTED));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.master_version)
+                                .hint_text("1.0.0")
+                                .desired_width(100.0),
+                        );
+                    });
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.master_text)
+                            .hint_text("Instruções da Skill Master definitiva (markdown)…")
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if ui.button("Instalar Skill Master definitiva…").clicked() {
+                        match self.book.install_skill_master(
+                            &self.master_name,
+                            &self.master_version,
+                            &self.master_text,
+                        ) {
+                            Ok(()) => {
+                                self.notify("Skill Master definitiva instalada: o placeholder foi substituído.");
+                                self.sync_mcp();
+                            }
+                            Err(e) => self.notify(format!("Falha ao instalar a Skill Master: {e}")),
                         }
                     }
                 });
@@ -3718,6 +3885,26 @@ impl XCutionApp {
                     }
                 });
 
+                section_label(ui, "NOTIFICAÇÕES");
+                card(ui, |ui| {
+                    if ui
+                        .toggle_value(
+                            &mut self.settings.notifications_enabled,
+                            "Avisar quando o modelo terminar de responder",
+                        )
+                        .changed()
+                    {
+                        self.save_settings();
+                    }
+                    ui.label(
+                        RichText::new(
+                            "Útil com o app em segundo plano. Ao tocar na notificação, o app abre direto na conversa da resposta.",
+                        )
+                        .size(10.5)
+                        .color(theme::FAINT),
+                    );
+                });
+
                 section_label(ui, "DADOS E PRIVACIDADE");
                 card(ui, |ui| {
                     if settings_row(ui, Icon::Work, "Conversas salvas", "Local (JSON)", false)
@@ -3750,7 +3937,7 @@ impl XCutionApp {
 
                 section_label(ui, "SOBRE");
                 card(ui, |ui| {
-                    let _ = settings_row(ui, Icon::Info, "Versão", "0.9.6", false);
+                    let _ = settings_row(ui, Icon::Info, "Versão", env!("CARGO_PKG_VERSION"), false);
                     let _ = settings_row(
                         ui,
                         Icon::Shield,
@@ -3774,8 +3961,7 @@ impl XCutionApp {
                 ui.add_space(8.0);
                 card(ui, |ui| {
                     if settings_row(ui, Icon::Info, "Contato / Suporte", "Instagram: @criador_xcution", true).clicked() {
-                        // Abrir Instagram (would need intent, for now just notify)
-                        self.notify("Abra o Instagram e busque @criador_xcution");
+                        storage::open_instagram_profile("criador_xcution");
                     }
                 });
                 ui.add_space(12.0);

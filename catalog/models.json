@@ -1,7 +1,7 @@
 {
     "schema": 1,
-    "updated": "2026-12-21",
-    "note": "Tamanhos e arquivos verificados via API do Hugging Face em 2026-12-21 (entradas com verified=true). O contexto exato de cada modelo e relido do cabecalho GGUF na Fase 1; os valores aqui sao o ponto de partida do probe de memoria. KV cache em MB por 1k tokens (FP16); o probe considera quantizacao q8_0 e q4_0.",
+    "updated": "2026-12-23",
+    "note": "Tamanhos e arquivos verificados via API do Hugging Face em 2026-12-21 (entradas com verified=true). O contexto exato de cada modelo e relido do cabecalho GGUF na Fase 1; os valores aqui sao o ponto de partida do probe de memoria. KV cache em MB por 1k tokens (FP16); o probe considera quantizacao q8_0 e q4_0. Em 2026-12-23 foram adicionados dois modelos gratuitos com contexto nativo de ~1M tokens (qwen25-7b-1m-q4km e qwen25-14b-1m-q4km): tamanho de arquivo conferido na listagem do proprio repositorio Hugging Face e kv_mb_per_1k calculado a partir do config.json real de cada um (num_hidden_layers, num_key_value_heads, head_dim), nao copiado de outra entrada.",
     "models": [
         {
             "id": "qwen3-0.6b-q4km",
@@ -542,6 +542,46 @@
                 "text"
             ],
             "notes": "MoE: 110B totais, 17B ativos."
+        },
+        {
+            "id": "qwen25-7b-1m-q4km",
+            "family": "Qwen2.5",
+            "name": "Qwen2.5 7B Instruct 1M",
+            "vendor": "Alibaba",
+            "params_b": 7.0,
+            "active_params_b": null,
+            "quant": "Q4_K_M",
+            "size_gb": 4.68,
+            "context_native": 1010000,
+            "kv_mb_per_1k": 54.7,
+            "license": "Apache-2.0",
+            "hf_repo": "lmstudio-community/Qwen2.5-7B-Instruct-1M-GGUF",
+            "hf_file": "Qwen2.5-7B-Instruct-1M-Q4_K_M.gguf",
+            "verified": true,
+            "modalities": [
+                "text"
+            ],
+            "notes": "Contexto nativo real 1.010.000 tokens (config.json: max_position_embeddings). KV cache cresce com o contexto: em q4 chega a ~13 GB so de KV perto do limite de 1M tokens, entao o status do probe quase sempre vai mostrar APERTADO/NAO CABE em aparelho, mesmo o modelo em si sendo leve. Reduza o contexto usado nas configuracoes do motor se precisar rodar com folga."
+        },
+        {
+            "id": "qwen25-14b-1m-q4km",
+            "family": "Qwen2.5",
+            "name": "Qwen2.5 14B Instruct 1M",
+            "vendor": "Alibaba",
+            "params_b": 14.0,
+            "active_params_b": null,
+            "quant": "Q4_K_M",
+            "size_gb": 8.988,
+            "context_native": 1010000,
+            "kv_mb_per_1k": 187.5,
+            "license": "Apache-2.0",
+            "hf_repo": "tensorblock/Qwen2.5-14B-Instruct-1M-GGUF",
+            "hf_file": "Qwen2.5-14B-Instruct-1M-Q4_K_M.gguf",
+            "verified": true,
+            "modalities": [
+                "text"
+            ],
+            "notes": "Contexto nativo real 1.010.000 tokens (config.json: max_position_embeddings). KV cache em q4 passa de 20 GB perto do limite de 1M tokens: so cabe com folga em aparelho com muita RAM ou usando um contexto bem menor que o nativo."
         }
     ]
 }

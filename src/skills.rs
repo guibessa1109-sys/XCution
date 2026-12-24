@@ -183,26 +183,60 @@ impl SkillBook {
 
         self.seed_bundled_files();
 
-        // 1) Embutida (parte interna do sistema; nunca substituível).
-        match serde_json::from_str::<SkillMeta>(EMBEDDED_SKILL_MASTER_JSON) {
-            Ok(mut meta) => {
-                meta.id = SKILL_MASTER_ID.to_string();
-                meta.bundled = false;
-                meta.placeholder = false;
-                meta.priority = 1000;
-                meta.always_apply = true;
-                let instructions = EMBEDDED_SKILL_MASTER_MD.trim().to_string();
-                self.skills.push(Skill {
-                    meta,
-                    instructions,
-                    embedded: true,
-                    dir: None,
-                });
+        // 1) Skill Master: a definitiva instalada pelo usuário em
+        //    `data_dir/skills/skill-master/` tem prioridade sobre o placeholder
+        //    embutido no binário (ver `install_skill_master`). Qualquer que seja
+        //    a origem do conteúdo, os campos de governança (id, prioridade,
+        //    always_apply, bundled, placeholder) são SEMPRE forçados aqui — o
+        //    gate não confia no que está escrito no skill.json em disco, nem
+        //    nele mesmo tentando se auto-rebaixar. A ordenação em `reload()`
+        //    também não depende do valor numérico de `priority`: veja o
+        //    `sort_by` no fim desta função.
+        let master_dir = self.dir.join(SKILL_MASTER_ID);
+        let user_master = if master_dir.is_dir() {
+            match load_skill_dir(&master_dir) {
+                Ok(skill) => Some(skill),
+                Err(e) => {
+                    self.errors
+                        .push(format!("skill-master instalada pelo usuário inválida, usando placeholder embutido: {e}"));
+                    None
+                }
             }
-            Err(e) => self.errors.push(format!("skill-master embutida inválida: {e}")),
+        } else {
+            None
+        };
+
+        match user_master {
+            Some(mut skill) => {
+                skill.meta.id = SKILL_MASTER_ID.to_string();
+                skill.meta.bundled = false;
+                skill.meta.placeholder = false;
+                skill.meta.always_apply = true;
+                skill.meta.priority = 1000;
+                skill.embedded = false;
+                self.skills.push(skill);
+            }
+            None => match serde_json::from_str::<SkillMeta>(EMBEDDED_SKILL_MASTER_JSON) {
+                Ok(mut meta) => {
+                    meta.id = SKILL_MASTER_ID.to_string();
+                    meta.bundled = false;
+                    meta.placeholder = true;
+                    meta.priority = 1000;
+                    meta.always_apply = true;
+                    let instructions = EMBEDDED_SKILL_MASTER_MD.trim().to_string();
+                    self.skills.push(Skill {
+                        meta,
+                        instructions,
+                        embedded: true,
+                        dir: None,
+                    });
+                }
+                Err(e) => self.errors.push(format!("skill-master embutida inválida: {e}")),
+            },
         }
 
-        // 2) Instaladas pelo usuário (exceto qualquer tentativa de skill-master).
+        // 2) Instaladas pelo usuário (exceto qualquer tentativa de skill-master,
+        //    que já foi tratada acima no passo 1 e nunca entra por este loop).
         let mut user_skills: Vec<Skill> = Vec::new();
         if let Ok(rd) = fs::read_dir(&self.dir) {
             for entry in rd.flatten() {
@@ -274,12 +308,77 @@ impl SkillBook {
             }
         }
 
+        // Defesa em profundidade: se por algum motivo mais de uma entrada com
+        // id "skill-master" tiver sido empurrada para `self.skills` (não deveria
+        // acontecer dada a lógica acima), mantém só a primeira.
+        let mut seen_master = false;
+        self.skills.retain(|s| {
+            if s.is_skill_master() {
+                if seen_master {
+                    return false;
+                }
+                seen_master = true;
+            }
+            true
+        });
+
+        // Ordenação: a Skill Master vem SEMPRE primeiro, não importa o valor
+        // de `priority` gravado no skill.json dela (em disco ou embutido). Essa
+        // é a parte do "gate real": a precedência é decidida aqui, no código,
+        // nunca por um número que um arquivo poderia declarar.
         self.skills.sort_by(|a, b| {
+            let (am, bm) = (a.is_skill_master(), b.is_skill_master());
+            if am != bm {
+                // `am` (ou `bm`) é único; quem for a Master vai na frente.
+                return bm.cmp(&am);
+            }
             b.meta
                 .priority
                 .cmp(&a.meta.priority)
                 .then_with(|| a.meta.id.cmp(&b.meta.id))
         });
+    }
+
+    /// Instala (ou substitui) a Skill Master definitiva do usuário em
+    /// `data_dir/skills/skill-master/`. Esta é a ÚNICA forma válida de gravar
+    /// essa pasta — `install()` recusa esse id de propósito, para que a
+    /// prioridade/always_apply da Master nunca dependam de um valor escolhido
+    /// livremente pelo chamador (ela é sempre forçada em `reload()`, não
+    /// importa o que acabe gravado no skill.json).
+    pub fn install_skill_master(
+        &mut self,
+        name: &str,
+        version: &str,
+        instructions: &str,
+    ) -> Result<(), String> {
+        let name = name.trim();
+        let version = version.trim();
+        let (capped, _) = clamp_lines(instructions.trim(), MAX_INSTRUCTION_LINES);
+        let instructions = capped.trim();
+        if instructions.is_empty() {
+            return Err("informe as instruções da Skill Master definitiva".into());
+        }
+        let dir = self.dir.join(SKILL_MASTER_ID);
+        fs::create_dir_all(&dir).map_err(|e| format!("criar pasta da skill-master: {e}"))?;
+        let meta = SkillMeta {
+            id: SKILL_MASTER_ID.to_string(),
+            name: if name.is_empty() { "Skill Master".to_string() } else { name.to_string() },
+            version: if version.is_empty() { "1.0.0".to_string() } else { version.to_string() },
+            description: "Skill Master definitiva instalada pelo usuário.".to_string(),
+            priority: 1000,
+            always_apply: true,
+            tools_allow: None,
+            instructions: Some("INSTRUCTIONS.md".into()),
+            placeholder: false,
+            bundled: false,
+        };
+        let json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+        fs::write(dir.join("skill.json"), json)
+            .map_err(|e| format!("gravar skill.json: {e}"))?;
+        fs::write(dir.join("INSTRUCTIONS.md"), instructions)
+            .map_err(|e| format!("gravar INSTRUCTIONS.md: {e}"))?;
+        self.reload();
+        Ok(())
     }
 
     /// Na primeira execução após a instalação/atualização, marca as skills do
@@ -454,7 +553,7 @@ Não chame ferramentas que não estejam listadas.\n\n",
         }
         if id == SKILL_MASTER_ID {
             return Err(
-                "a Skill Master é uma parte interna do sistema do XCution e não pode ser instalada, substituída ou investigada".into(),
+                "use a tela Skill Master → \"Instalar Skill Master definitiva…\" para substituir o placeholder; este formulário genérico não aceita o id 'skill-master' porque a prioridade e o always_apply dela nunca vêm de um campo escolhido livremente".into(),
             );
         }
         if is_bundled_id(&id) {

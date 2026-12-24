@@ -51,9 +51,23 @@ fora da política antes de executar.
 
 ## Skill Master
 
-Embutida como **placeholder** (`skills/skill-master/`, `placeholder: true`):
-regras mínimas de local-first/honestidade/segurança. Quando o usuário enviar a
-Skill Master definitiva, basta instalá-la com id `skill-master` (tela Skills →
-Instalar skill, ou Tela Skill Master → "Instalar Skill Master definitiva…");
-o app substitui o placeholder automaticamente. A Skill Master pode ser
-desativada nas configurações (toggle), mas nunca é apagada.
+Embutida como **placeholder** (`skills/skill-master/`): regras mínimas de
+local-first/honestidade/segurança. O app marca essa instância em memória
+como `placeholder: true` automaticamente enquanto nenhuma definitiva foi
+instalada — isso é decidido em `SkillBook::reload()`, não lido do
+`skill.json` em disco.
+
+Quando o usuário tiver a Skill Master definitiva, instala pelo bloco
+dedicado **"Skill Master definitiva"** na tela Skills (ou pelo botão
+"Instalar Skill Master definitiva…" no diálogo informativo da Skill Master);
+o app substitui o placeholder automaticamente. **Não** dá pra instalá-la pelo
+formulário genérico "Instalar skill" — esse formulário recusa de propósito o
+id `skill-master`, porque a prioridade/`always_apply` dela nunca podem vir de
+um campo escolhido livremente pelo chamador.
+
+A Skill Master **não pode ser desativada** nas configurações — fica sempre
+ativa (`active_skills()` a inclui incondicionalmente) e nunca é apagada
+(`uninstall()` recusa o id `skill-master`). O que o usuário controla é só o
+*conteúdo* dela (instalando a sua definitiva por cima do placeholder); a
+governança (prioridade máxima, sempre aplicada) é forçada pelo código em
+todo carregamento, independente do que estiver gravado no `skill.json`.

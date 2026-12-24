@@ -63,7 +63,11 @@ pub fn android_main(app: android_activity::AndroidApp) {
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
         log::error!("falha ao criar data_dir: {e}");
     }
-    log::info!("XCution 0.9.3 starting; data_dir={}", data_dir.display());
+    log::info!(
+        "XCution {} starting; data_dir={}",
+        env!("CARGO_PKG_VERSION"),
+        data_dir.display()
+    );
 
     let options = eframe::NativeOptions {
         android_app: Some(app),

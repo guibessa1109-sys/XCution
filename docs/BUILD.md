@@ -53,11 +53,17 @@ cargo apk build --release --target aarch64-linux-android
 # saída: target/release/apk/XCution.apk (o cargo-apk 0.10 usa target/<profile>/apk)
 ```
 
-> Saída completa do build release (run `50957557192`): `XCution.apk` com 5.3 MB;
+> Saída completa do build release de referência, **histórica** (run
+> `50957557192`, commit `d5d10ce`): `XCution.apk` com 5.3 MB;
 > `libxcution.so` com 10,6 MB descomprimido (llama.cpp/ggml estáticos + ponte
 > C++ + app Rust) e `libc++_shared.so` com 1,7 MB. O diretório também guarda o
 > intermediário `XCution-unaligned.apk` (não assinado) — o workflow ignora e
 > publica somente `XCution.apk`.
+>
+> Esse número é de um commit específico, não um valor fixo do projeto — ele
+> cresce conforme skills/catálogo/código aumentam. Para o tamanho do build
+> atual, veja o artifact `XCution-apk` da run mais recente em vez de confiar
+> neste parágrafo.
 
 ## Estrutura do APK
 

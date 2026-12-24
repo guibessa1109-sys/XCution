@@ -82,6 +82,11 @@ pub struct Settings {
     pub bundled_skills_seeded: bool,
     /// Servidores MCP externos configurados pelo usuário.
     pub mcp_external_servers: Vec<McpExternalServer>,
+    /// Notifica quando o modelo termina de responder (útil com o app em
+    /// segundo plano). Ligado por padrão; o usuário pode desligar aqui.
+    pub notifications_enabled: bool,
+    /// Controle interno: já pedimos POST_NOTIFICATIONS (API 33+) uma vez.
+    pub notif_perm_requested: bool,
 }
 
 impl Default for Settings {
@@ -107,6 +112,8 @@ impl Default for Settings {
             full_power: false,
             bundled_skills_seeded: false,
             mcp_external_servers: Vec::new(),
+            notifications_enabled: true,
+            notif_perm_requested: false,
         }
     }
 }

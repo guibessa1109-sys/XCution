@@ -13,7 +13,7 @@ use jni::{jni_sig, jni_str, Env, JavaVM};
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use ahash::{AHashMap, AHashSet};
@@ -239,6 +239,33 @@ fn open_settings_intent(
     Ok(())
 }
 
+/// Abre uma URL com `Intent.ACTION_VIEW` (navegador, app de deep-link, etc.).
+/// Usado tanto para o fallback https quanto para qualquer outro link externo.
+fn open_url(env: &mut Env, act: &JObject<'_>, url: &str) -> jni::errors::Result<()> {
+    open_settings_intent(env, act, "android.intent.action.VIEW", Some(url))
+}
+
+/// Abre o perfil do Instagram pelo deep-link nativo (`instagram://user?...`);
+/// se o app do Instagram não estiver instalado, `startActivity` lança
+/// `ActivityNotFoundException` — cai para a página https no navegador.
+pub fn open_instagram_profile(username: &str) {
+    let username = username.trim().trim_start_matches('@').to_string();
+    if username.is_empty() {
+        return;
+    }
+    run_on_main(move |env, act| {
+        let deep_link = format!("instagram://user?username={username}");
+        if open_url(env, act, &deep_link).is_err() {
+            clear_exception(env);
+            let web = format!("https://instagram.com/{username}");
+            if open_url(env, act, &web).is_err() {
+                clear_exception(env);
+                log::warn!("não foi possível abrir o Instagram nem o navegador");
+            }
+        }
+    });
+}
+
 fn request_runtime_permission(env: &mut Env, act: &JObject<'_>, perm: &str) -> bool {
     let res = (|| -> jni::errors::Result<()> {
         let ps = env.new_string(perm)?;
@@ -341,6 +368,316 @@ pub fn setup_ime_mode() {
             clear_exception(env);
         }
     });
+}
+
+/// Altura (em px) do decorView na primeira leitura após `poll_ime_inset`
+/// começar a rodar, usada como referência de "tela sem teclado". 0 = ainda
+/// não capturada.
+static DECOR_BASELINE_PX: AtomicI32 = AtomicI32::new(0);
+/// Estimativa atual da altura ocupada pelo teclado (IME), em px.
+static IME_INSET_PX: AtomicI32 = AtomicI32::new(0);
+/// Diferenças de altura do decorView menores que isto (px) são tratadas como
+/// ruído (mudança de barra do sistema, não o teclado abrindo).
+const IME_MIN_DIFF_PX: i32 = 100;
+
+/// Estima a altura do teclado virtual comparando a altura atual do decorView
+/// com a maior altura já observada (a "tela cheia", capturada sem teclado).
+///
+/// Essa é a técnica clássica de detecção de IME por diferença de altura —
+/// funciona com apenas chamadas de método (`Window.getDecorView()` +
+/// `View.getHeight()`), sem precisar ler campos de instância do
+/// `android.graphics.Insets`/`WindowInsets` (API 30+), cuja assinatura exata
+/// no wrapper `jni 0.22` deste projeto eu não tinha como confirmar sem rodar
+/// o build real. Funciona em qualquer API level (>= 1), inclusive sem
+/// `SOFT_INPUT_ADJUST_RESIZE` funcionar perfeitamente: se a janela encolher
+/// por qualquer motivo relacionado ao teclado, a diferença aparece aqui.
+///
+/// Barato o bastante para chamar a cada poucos frames (ver `last_bars_apply`-
+/// -style gate no app.rs); o valor fica até um ciclo de despacho "atrasado",
+/// imperceptível para acompanhar o teclado subindo/descendo.
+pub fn poll_ime_inset() {
+    if !is_android() {
+        return;
+    }
+    run_on_main(|env, act| {
+        let window = match env
+            .call_method(act, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])
+            .and_then(|v| v.l())
+        {
+            Ok(w) => w,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("poll_ime_inset: getWindow falhou: {e:?}");
+                return;
+            }
+        };
+        let decor_view = match env
+            .call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])
+            .and_then(|v| v.l())
+        {
+            Ok(dv) => dv,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("poll_ime_inset: getDecorView falhou: {e:?}");
+                return;
+            }
+        };
+        let h = match env
+            .call_method(&decor_view, jni_str!("getHeight"), jni_sig!("()I"), &[])
+            .and_then(|v| v.i())
+        {
+            Ok(h) if h > 0 => h,
+            Ok(_) => return,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("poll_ime_inset: getHeight falhou: {e:?}");
+                return;
+            }
+        };
+        let baseline = DECOR_BASELINE_PX.load(Ordering::Relaxed);
+        if baseline == 0 || h > baseline {
+            DECOR_BASELINE_PX.store(h, Ordering::Relaxed);
+            IME_INSET_PX.store(0, Ordering::Relaxed);
+        } else {
+            let diff = baseline - h;
+            IME_INSET_PX.store(if diff > IME_MIN_DIFF_PX { diff } else { 0 }, Ordering::Relaxed);
+        }
+    });
+}
+
+/// Último valor estimado do inset do teclado, convertido de px para "pontos"
+/// do egui (`ctx.pixels_per_point()`). 0.0 fora do Android ou com o teclado
+/// fechado.
+pub fn ime_inset_points(pixels_per_point: f32) -> f32 {
+    if pixels_per_point <= 0.0 {
+        return 0.0;
+    }
+    (IME_INSET_PX.load(Ordering::Relaxed).max(0) as f32 / pixels_per_point).max(0.0)
+}
+
+// ---------------------------------------------------------------------------
+// Notificação de resposta pronta
+// ---------------------------------------------------------------------------
+
+const NOTIF_CHANNEL_ID: &str = "xcution_responses";
+const NOTIF_ID: i32 = 1001;
+
+/// Pede a permissão de postar notificações (API 33+; versões anteriores não
+/// precisam). Chamar uma vez (gated por `Settings::notif_perm_requested`).
+pub fn request_notification_permission() {
+    run_on_main(|env, act| {
+        if sdk_int(env) < 33 {
+            return;
+        }
+        request_runtime_permission(env, act, "android.permission.POST_NOTIFICATIONS");
+    });
+}
+
+fn has_notification_permission(env: &mut Env, act: &JObject<'_>) -> bool {
+    if sdk_int(env) < 33 {
+        return true;
+    }
+    check_permission(env, act, "android.permission.POST_NOTIFICATIONS").unwrap_or(false)
+}
+
+/// Posta (ou atualiza) a notificação "resposta pronta" e grava em
+/// `data_dir/pending_notification.json` qual conversa ela pertence, para o
+/// app retomar a tela certa ao reabrir — ver `take_pending_conv_id`.
+///
+/// `NativeActivity` (ver `lib.rs`) não repassa `onNewIntent` para o
+/// `android_main` — a própria doc da crate `android-activity` confirma que
+/// isso "não é algo que a crate ofereça pronto atualmente" — então ler um
+/// extra do Intent ao tocar na notificação não teria como ser recebido pelo
+/// app já em execução. Por isso a conversa pendente vai para um arquivo, não
+/// para o Intent: funciona tanto em cold start quanto trazendo o processo já
+/// vivo de volta ao primeiro plano.
+pub fn post_response_notification(data_dir: &std::path::Path, conv_id: &str, title: &str, text: &str) {
+    write_pending_conv(data_dir, conv_id);
+    if !is_android() {
+        return;
+    }
+    let title = title.to_string();
+    let text = text.to_string();
+    run_on_main(move |env, act| {
+        if !has_notification_permission(env, act) {
+            return;
+        }
+        if let Err(e) = post_notification_inner(env, act, &title, &text) {
+            clear_exception(env);
+            log::warn!("post_response_notification falhou: {e:?}");
+        }
+    });
+}
+
+fn post_notification_inner(env: &mut Env, act: &JObject<'_>, title: &str, text: &str) -> jni::errors::Result<()> {
+    let sdk = sdk_int(env);
+    let notif_service = env.new_string("notification")?;
+    let nm = env
+        .call_method(
+            act,
+            jni_str!("getSystemService"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+            &[JValue::Object(notif_service.as_ref())],
+        )?
+        .l()?;
+
+    if sdk >= 26 {
+        let chan_id = env.new_string(NOTIF_CHANNEL_ID)?;
+        let chan_name = env.new_string("Respostas do XCution")?;
+        // IMPORTANCE_DEFAULT = 3 (mostra na bandeja, sem heads-up/popup).
+        let channel = env.new_object(
+            jni_str!("android/app/NotificationChannel"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/CharSequence;I)V"),
+            &[
+                JValue::Object(chan_id.as_ref()),
+                JValue::Object(chan_name.as_ref()),
+                JValue::Int(3),
+            ],
+        )?;
+        env.call_method(
+            &nm,
+            jni_str!("createNotificationChannel"),
+            jni_sig!("(Landroid/app/NotificationChannel;)V"),
+            &[JValue::Object(&channel)],
+        )?;
+    }
+
+    // Reaproveita o ícone do launcher (resolvido pelo nome, sem acessar o
+    // campo `ApplicationInfo.icon`, que esta ponte JNI não expõe aqui).
+    let resources = env
+        .call_method(act, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?
+        .l()?;
+    let pkg_name = env
+        .call_method(act, jni_str!("getPackageName"), jni_sig!("()Ljava/lang/String;"), &[])?
+        .l()?;
+    let icon_name = env.new_string("ic_launcher")?;
+    let mipmap_s = env.new_string("mipmap")?;
+    let icon_res_id = env
+        .call_method(
+            &resources,
+            jni_str!("getIdentifier"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"),
+            &[
+                JValue::Object(icon_name.as_ref()),
+                JValue::Object(mipmap_s.as_ref()),
+                JValue::Object(&pkg_name),
+            ],
+        )?
+        .i()?;
+    let icon_res_id = if icon_res_id != 0 { icon_res_id } else { 17301651 }; // android.R.drawable.ic_dialog_info
+
+    let builder = if sdk >= 26 {
+        let chan_id = env.new_string(NOTIF_CHANNEL_ID)?;
+        env.new_object(
+            jni_str!("android/app/Notification$Builder"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(act), JValue::Object(chan_id.as_ref())],
+        )?
+    } else {
+        env.new_object(
+            jni_str!("android/app/Notification$Builder"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(act)],
+        )?
+    };
+
+    let title_s = env.new_string(title)?;
+    let text_s = env.new_string(text)?;
+    env.call_method(
+        &builder,
+        jni_str!("setContentTitle"),
+        jni_sig!("(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;"),
+        &[JValue::Object(title_s.as_ref())],
+    )?;
+    env.call_method(
+        &builder,
+        jni_str!("setContentText"),
+        jni_sig!("(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;"),
+        &[JValue::Object(text_s.as_ref())],
+    )?;
+    env.call_method(
+        &builder,
+        jni_str!("setSmallIcon"),
+        jni_sig!("(I)Landroid/app/Notification$Builder;"),
+        &[JValue::Int(icon_res_id)],
+    )?;
+    env.call_method(
+        &builder,
+        jni_str!("setAutoCancel"),
+        jni_sig!("(Z)Landroid/app/Notification$Builder;"),
+        &[JValue::Bool(true as jni::sys::jboolean)],
+    )?;
+
+    // PendingIntent: reabre a própria Activity. A conversa a retomar vem do
+    // arquivo gravado por `write_pending_conv`, não de um extra do Intent
+    // (ver motivo no comentário de `post_response_notification`).
+    let activity_class = env
+        .call_method(act, jni_str!("getClass"), jni_sig!("()Ljava/lang/Class;"), &[])?
+        .l()?;
+    let intent = env.new_object(
+        jni_str!("android/content/Intent"),
+        jni_sig!("(Landroid/content/Context;Ljava/lang/Class;)V"),
+        &[JValue::Object(act), JValue::Object(&activity_class)],
+    )?;
+    // FLAG_UPDATE_CURRENT (0x10000000) | FLAG_IMMUTABLE (0x04000000) —
+    // FLAG_IMMUTABLE é exigido a partir do Android 12 (API 31) para qualquer
+    // PendingIntent que o app não precise mutar depois.
+    let pending_intent = env
+        .call_static_method(
+            jni_str!("android/app/PendingIntent"),
+            jni_str!("getActivity"),
+            jni_sig!("(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"),
+            &[
+                JValue::Object(act),
+                JValue::Int(NOTIF_ID),
+                JValue::Object(&intent),
+                JValue::Int(0x14000000_u32 as i32),
+            ],
+        )?
+        .l()?;
+    env.call_method(
+        &builder,
+        jni_str!("setContentIntent"),
+        jni_sig!("(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;"),
+        &[JValue::Object(&pending_intent)],
+    )?;
+
+    let notification = env
+        .call_method(&builder, jni_str!("build"), jni_sig!("()Landroid/app/Notification;"), &[])?
+        .l()?;
+    env.call_method(
+        &nm,
+        jni_str!("notify"),
+        jni_sig!("(ILandroid/app/Notification;)V"),
+        &[JValue::Int(NOTIF_ID), JValue::Object(&notification)],
+    )?;
+    Ok(())
+}
+
+fn pending_notif_path(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("pending_notification.json")
+}
+
+fn write_pending_conv(data_dir: &std::path::Path, conv_id: &str) {
+    let json = serde_json::json!({ "conv_id": conv_id });
+    if let Err(e) = std::fs::write(pending_notif_path(data_dir), json.to_string()) {
+        log::warn!("gravar pending_notification.json falhou: {e}");
+    }
+}
+
+/// Lê (e apaga) a conversa pendente de uma notificação recebida, se houver.
+/// Chamado a cada ciclo curto no app: como só muda algo quando o arquivo
+/// existe, dá pra checar com frequência sem custo relevante (é E/S local,
+/// sem JNI nenhum envolvido).
+pub fn take_pending_conv_id(data_dir: &std::path::Path) -> Option<String> {
+    let path = pending_notif_path(data_dir);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()?
+        .get("conv_id")?
+        .as_str()
+        .map(|s| s.to_string())
 }
 
 /// Mostra/oculta o teclado virtual programaticamente.
@@ -497,7 +834,14 @@ pub fn setup_window() {
                 clear_exception(env);
             }
         }
-        let bg: i32 = 0xFF0A0A0C_u32 as i32;
+        // Barras do sistema: visíveis e translúcidas, nunca forçadas a sumir e
+        // nunca 100% opacas. `0x66` de alfa (~40%) deixa a cor de fundo do app
+        // transparecer por trás da barra de status/navegação, sem escondê-las
+        // do usuário nem exigir gesto de swipe para reaparecerem. O espaço
+        // delas continua reservado no layout (`setDecorFitsSystemWindows(true)`
+        // abaixo), então não há risco de conteúdo ou toque ficarem embaixo
+        // delas.
+        let bg: i32 = 0x660A0A0C_u32 as i32;
         if env
             .call_method(
                 &window,
@@ -521,12 +865,9 @@ pub fn setup_window() {
             clear_exception(env);
         }
 
-        // Immersive mode: PROPER sticky mode - bars auto-hide but reappear on swipe from edge
-        // Key: setDecorFitsSystemWindows(true) so layout doesn't go under bars
-        // For API 30+: use WindowInsetsController with BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        // For API 19-29: use legacy flags with IMMERSIVE_STICKY
-        
-        // First, ensure decor fits system windows so content doesn't go under bars
+        // Mantém o layout fora da área das barras (sem invadir status/nav bar)
+        // e NUNCA chama `insetsController.hide(...)`: as barras ficam sempre
+        // visíveis (translúcidas acima), em vez de forçadas a desaparecer.
         if sdk >= 30 {
             if env
                 .call_method(
@@ -539,44 +880,10 @@ pub fn setup_window() {
             {
                 clear_exception(env);
             }
-        }
-
-        if sdk >= 30 {
-            let insets_controller = match env.call_method(
-                &window,
-                jni_str!("getInsetsController"),
-                jni_sig!("()Landroid/view/WindowInsetsController;"),
-                &[],
-            ) {
-                Ok(v) => match v.l() {
-                    Ok(ic) => ic,
-                    Err(_) => {
-                        clear_exception(env);
-                        return;
-                    }
-                },
-                Err(_) => {
-                    clear_exception(env);
-                    return;
-                }
-            };
-            // CRITICAL: Set behavior to SHOW bars on swipe (transient)
-            // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE = 1
-            let _ = env.call_method(
-                &insets_controller,
-                jni_str!("setSystemBarsBehavior"),
-                jni_sig!("(I)V"),
-                &[JValue::Int(1)],
-            );
-            // Initially hide bars - they will reappear on swipe from edge due to sticky behavior
-            let _ = env.call_method(
-                &insets_controller,
-                jni_str!("hide"),
-                jni_sig!("(I)V"),
-                &[JValue::Int(0x3)], // Type.statusBars() | Type.navigationBars()
-            );
         } else if sdk >= 19 {
-            // Legacy immersive STICKY mode (API 19-29)
+            // API 19-29: sem WindowInsetsController. LAYOUT_STABLE mantém o
+            // layout estável sem usar as flags *_FULLSCREEN/*_HIDE_NAVIGATION
+            // (essas escondiam as barras à força na versão anterior).
             let decor_view = match env.call_method(
                 &window,
                 jni_str!("getDecorView"),
@@ -597,22 +904,19 @@ pub fn setup_window() {
                     return;
                 }
             };
-            // IMMERSIVE_STICKY (0x1000) | HIDE_NAVIGATION (0x2) | FULLSCREEN (0x4)
-            // | LAYOUT_STABLE (0x100) | LAYOUT_HIDE_NAVIGATION (0x200) | LAYOUT_FULLSCREEN (0x400)
-            let flags = 0x1000 | 0x2 | 0x4 | 0x100 | 0x200 | 0x400;
+            // SYSTEM_UI_FLAG_LAYOUT_STABLE = 0x100
             if env
                 .call_method(
                     &decor_view,
                     jni_str!("setSystemUiVisibility"),
                     jni_sig!("(I)V"),
-                    &[JValue::Int(flags)],
+                    &[JValue::Int(0x100)],
                 )
                 .is_err()
             {
                 clear_exception(env);
             }
         }
-        // IMPORTANT: Do NOT use FLAG_LAYOUT_NO_LIMITS - it prevents proper IME resize
     });
 }
 

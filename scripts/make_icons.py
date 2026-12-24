@@ -107,13 +107,22 @@ def main():
         "xxhdpi": 144,
         "xxxhdpi": 192,
     }
+    # Bug corrigido aqui: este script já gerava o tamanho certo por densidade
+    # (48/72/96/144/192), mas só escrevia `ic_launcher.png` — o
+    # `ic_launcher_round.png` de cada pasta era sobrescrito depois, por fora
+    # deste script, sempre com a MESMA imagem de 1254x1254 em todas as
+    # densidades (confirmado: os 10 PNGs em `android/res/mipmap-*/` tinham o
+    # mesmo md5). Agora as duas variantes saem daqui, do mesmo render já
+    # redimensionado para a densidade certa.
     cache = {}
     for name, size in densities.items():
         rgba = render(size)
         cache[size] = rgba
-        path = os.path.join(ROOT, "android", "res", f"mipmap-{name}", "ic_launcher.png")
-        write_png(path, size, size, rgba)
-        print("wrote", path)
+        base_dir = os.path.join(ROOT, "android", "res", f"mipmap-{name}")
+        for fname in ("ic_launcher.png", "ic_launcher_round.png"):
+            path = os.path.join(base_dir, fname)
+            write_png(path, size, size, rgba)
+            print("wrote", path)
 
     big = render(512, ss=2)
     path = os.path.join(ROOT, "branding", "icon-512.png")

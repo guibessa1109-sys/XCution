@@ -13,7 +13,7 @@
 - Download de modelos: HTTPS para `huggingface.co` (repos públicos, `resolve/main`).
 - Verificação de integridade: SHA-256 fixado no catálogo (Fase 4) ou calculado no primeiro download e conferido em re-downloads.
 - Nenhum upload. Nenhuma chamada em background.
-- Permissão Android: apenas `INTERNET` (download de modelos). `usesCleartextTraffic=false`.
+- Permissões Android: `INTERNET` (download de modelos, `usesCleartextTraffic=false`); `MANAGE_EXTERNAL_STORAGE`/`READ_EXTERNAL_STORAGE` (importar `.gguf` e anexar qualquer arquivo do aparelho); `READ_MEDIA_VIDEO`/`READ_MEDIA_AUDIO` (anexar vídeo/áudio em API 33+ sem precisar da permissão de armazenamento completa); `POST_NOTIFICATIONS` (API 33+, avisar quando o modelo termina de responder — desligável nas configurações). Nenhuma permissão de localização, contatos, câmera, microfone ou telefonia.
 
 ## Skill Master (implementado)
 
